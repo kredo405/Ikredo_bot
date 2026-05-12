@@ -304,7 +304,7 @@ export function setupHandlers(bot: Telegraf<BotContext>): void {
 
       await askFinanceAgentInN8n(from.id, question);
       ctx.session.awaitingFinanceAgentQuestion = undefined;
-      await ctx.reply("Вопрос отправлен ИИ агенту.", financeKb());
+      await ctx.reply("Вопрос отправлен ИИ агенту ожидайте.", financeKb());
       return;
     }
 
@@ -622,7 +622,7 @@ export function setupHandlers(bot: Telegraf<BotContext>): void {
     }
 
     await requestFinanceAnalysisFromN8n(ctx.from.id);
-    await ctx.reply("Запрос на ИИ анализ финансов отправлен.", Markup.removeKeyboard());
+    await ctx.reply("Запрос на ИИ анализ финансов отправлен, ожидайте.", Markup.removeKeyboard());
   });
 
   bot.hears(/^Спросить ИИ агента об финансах$/, async (ctx) => {

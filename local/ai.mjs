@@ -25,6 +25,36 @@ export async function understandMessage(message, context) {
   return parsed;
 }
 
+export async function understandFinanceMessage(message, context) {
+  const prompt = `Классифицируй сообщение для финансового помощника. Верни JSON: {"action":"record_transaction|summary|search|set_budget|list_budgets|list_recurring|create_goal|list_goals|contribute_goal|set_currency|advice|clarify|chat","reply":"","transaction":{"type":"expense|income","amount":0,"currency":"BYN","category":"other","merchant":"","description":"","occurred_at":null,"payment_method":"","is_recurring":false},"budget":{"category":"","amount":0,"currency":"BYN","period":"month"},"goal":{"name":"","target_amount":0,"currency":"BYN","target_date":null},"goal_query":"","contribution_amount":0,"currency":"BYN","period":"month|week|year|all","query":"","category":""}. Сегодня ${context.today}, часовой пояс ${context.timezone}, валюта по умолчанию ${context.currency}. Текстовые покупки и доходы записывай только если сумма ясна; при неясной сумме уточни и ничего не сохраняй. Понимай зарплату/получение денег как income, покупки/оплату/чеки как expense. Не считай перевод между своими счетами доходом или расходом; уточни. Для запроса «сколько потратил» используй summary. Стандартный период summary — month, если не указан. Бюджет всегда месячный, кроме явно заданного периода. Цель копилки отделяй от расхода; пополнение цели не является расходом. Просьба сменить основную валюту — set_currency, поле currency. Запрос показать регулярные платежи/подписки — list_recurring. Для «стоит ли купить» action=advice. Не делай моральных оценок, налоговых/инвестиционных обещаний. Не выдумывай цифры или даты.`;
+  const raw = await complete('Ты аккуратный финансовый ассистент. Верни только корректный JSON, отвечай по-русски.', `${prompt}\nКонтекст финансов: ${JSON.stringify(context.summary)}\nСообщение: ${message}`, { json: true, maxTokens: 400, temperature: 0.1 });
+  const parsed = parseJson(raw);
+  const actions = new Set(['record_transaction', 'summary', 'search', 'set_budget', 'list_budgets', 'list_recurring', 'create_goal', 'list_goals', 'contribute_goal', 'set_currency', 'advice', 'clarify', 'chat']);
+  if (!parsed || !actions.has(parsed.action)) return null;
+  return parsed;
+}
+
+export async function extractReceiptImage(bytes, mimeType, caption, defaultCurrency = 'BYN') {
+  if (!apiKey || !bytes?.length || bytes.length > 8 * 1024 * 1024) return null;
+  const headers = { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', ...(baseUrl.includes('openrouter.ai') ? { 'HTTP-Referer': 'http://localhost', 'X-Title': 'IKredo' } : {}) };
+  const payload = { model, temperature: 0, max_tokens: 500, response_format: { type: 'json_object' }, messages: [
+    { role: 'system', content: 'Извлеки данные только из кассового чека. Верни JSON {"is_receipt":true,"merchant":"","occurred_at":null,"total":0,"currency":"BYN","category":"groceries|transport|home|health|food|shopping|subscriptions|other","items":[{"name":"","quantity":1,"price":0}],"confidence":0.0,"note":""}. Не угадывай неразборчивые поля; is_receipt=false, если это не чек. Сумма total — итог к оплате, не сумма сдачи. Дата ISO 8601 или null. Ответ на русском.' },
+    { role: 'user', content: [{ type: 'text', text: `Подпись пользователя: ${caption || '(нет)'}. Валюта по умолчанию: ${defaultCurrency}.` }, { type: 'image_url', image_url: { url: `data:${mimeType};base64,${bytes.toString('base64')}` } }] },
+  ] };
+  try {
+    let response = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(payload) });
+    if (!response.ok) { delete payload.response_format; response = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(payload) }); }
+    if (!response.ok) return null;
+    const parsed = parseJson((await response.json()).choices?.[0]?.message?.content?.trim());
+    if (!parsed || !parsed.is_receipt || !(Number(parsed.total) > 0)) return null;
+    return { merchant: String(parsed.merchant || '').slice(0, 120), occurred_at: parsed.occurred_at && !Number.isNaN(Date.parse(parsed.occurred_at)) ? new Date(parsed.occurred_at).toISOString() : new Date().toISOString(), amount: Number(Number(parsed.total).toFixed(2)), currency: /^[A-Z]{3}$/.test(parsed.currency || '') ? parsed.currency : defaultCurrency, category: String(parsed.category || 'other').slice(0, 40), items: Array.isArray(parsed.items) ? parsed.items.slice(0, 50).map(item => ({ name: String(item.name || '').slice(0, 160), quantity: Number(item.quantity) || 1, price: Number(item.price) || 0 })) : [], confidence: Math.min(1, Math.max(0, Number(parsed.confidence) || 0)), note: String(parsed.note || '').slice(0, 300) };
+  } catch (error) { console.warn('Receipt extraction failed:', error.message); return null; }
+}
+
+export async function financeAdvice(query, context) {
+  return complete('Ты бережный финансовый помощник. Дай короткий практичный совет по тратам, экономии и бюджету по агрегированным данным. Не стыди, не навязывай экономию на важном, не давай инвестиционных/налоговых рекомендаций. Если данных мало — прямо скажи. Не выдумывай цифры. Ответ по-русски, максимум 4 предложения.', JSON.stringify({ question: query, ...context }), { maxTokens: 240, temperature: 0.3 });
+}
+
 function parseJson(text) {
   if (!text) return null;
   try { return JSON.parse(text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); } catch { return null; }

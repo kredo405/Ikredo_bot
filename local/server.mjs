@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getProfile, updateProfile, listRows, listProfiles, insertRow, updateRow, deleteRow, findRow, userData, deleteUser, hasReview, addEvent, isSupabase } from './store.mjs';
-import { AI_CONFIGURED, understandMessage, planTask, simpleTip, stuckHelp, triageNote, naturalSearchTerms, dailyReview } from './ai.mjs';
+import { AI_CONFIGURED, understandMessage, understandFinanceMessage, extractReceiptImage, financeAdvice, planTask, simpleTip, stuckHelp, triageNote, naturalSearchTerms, dailyReview } from './ai.mjs';
 import { dailyPlan, localDateKey, localDateTimeToUtc, parseRecurrence, nextOccurrence, riskForTask, scheduleUnplanned, chooseTask, zonedParts, addLocalDays } from './planner.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -196,6 +196,163 @@ async function notifyUser(chatId, text, markup) {
   if (!data.ok) throw new Error(data.description || 'Telegram sendMessage failed.');
 }
 
+const FINANCE_HINT = /(купил|купила|купили|потратил|потратила|оплатил|оплатила|чек|зарплат|получил|получила|доход|расход|бюджет|накоп|эконом|финанс|подписк|покупк|перев[её]л|выручк|стоит ли купить|сколько потратил|сколько заработал|сколько денег|мои траты|мои расходы|мои доходы|мои цели|цель накоплений|кофе за|обед за|магазин за|потрачено|валюта по умолчанию)|\d[\d\s,.]*\s?(byn|бел\.руб|руб\.?|usd|eur|\$|€)/i;
+
+function money(value, currency) { return `${Number(value || 0).toFixed(2)} ${currency || 'BYN'}`; }
+function financialPeriod(dateKey, period, timezone) {
+  if (period === 'all') return null;
+  const [year, month, day] = dateKey.split('-').map(Number);
+  if (period === 'week') return localDateTimeToUtc(addLocalDays(dateKey, -6), '00:00', timezone);
+  if (period === 'year') return localDateTimeToUtc(`${year}-01-01`, '00:00', timezone);
+  return localDateTimeToUtc(`${year}-${String(month).padStart(2, '0')}-01`, '00:00', timezone);
+}
+
+async function financialSnapshot(userId, profile, period = 'month') {
+  const [transactions, budgets, goals] = await Promise.all([
+    listRows('financial_transactions', userId, { limit: 1500 }),
+    listRows('financial_budgets', userId, { limit: 200 }),
+    listRows('financial_goals', userId, { limit: 200 }),
+  ]);
+  const today = localDateKey(new Date(), profile.timezone || 'Europe/Minsk');
+  const since = financialPeriod(today, period, profile.timezone || 'Europe/Minsk');
+  const selected = transactions.filter(row => !since || new Date(row.occurred_at) >= since);
+  const currency = profile.financial_currency || 'BYN';
+  const sameCurrency = selected.filter(row => row.currency === currency);
+  const totals = (type) => sameCurrency.filter(row => row.type === type).reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const expensesByCategory = {};
+  for (const row of sameCurrency.filter(item => item.type === 'expense')) expensesByCategory[row.category || 'other'] = (expensesByCategory[row.category || 'other'] || 0) + Number(row.amount || 0);
+  return { transactions, budgets, goals, selected, currency, income: totals('income'), expenses: totals('expense'), expensesByCategory, today };
+}
+
+async function financeTextReply(user, chatId, text, profile) {
+  const snapshot = await financialSnapshot(user.id, profile);
+  const intent = AI_CONFIGURED ? await understandFinanceMessage(text, { today: snapshot.today, timezone: profile.timezone, currency: snapshot.currency, summary: { currency: snapshot.currency, current_month_income: snapshot.income, current_month_expenses: snapshot.expenses, categories: snapshot.expensesByCategory, active_budgets: snapshot.budgets.filter(item => item.active !== false).map(({ category, amount, currency: cur, period }) => ({ category, amount, currency: cur, period })), goals: snapshot.goals.filter(item => item.status !== 'completed').map(({ name, target_amount, current_amount, currency }) => ({ name, target_amount, current_amount, currency })) } }) : null;
+  if (!intent) {
+    const match = text.match(/(\d+(?:[.,]\d{1,2})?)\s*(byn|бел\.руб|руб\.?|usd|eur|\$|€)?/i);
+    if (!match) return 'Не смог определить сумму. Напиши, например: «купил продукты за 28 BYN» или «получил зарплату 1800 BYN».';
+    const isIncome = /зарплат|получил|получила|доход|заработал/i.test(text);
+    const rawCurrency = (match[2] || '').toLowerCase();
+    const currency = /usd|\$/.test(rawCurrency) ? 'USD' : /eur|€/.test(rawCurrency) ? 'EUR' : /руб/.test(rawCurrency) ? 'RUB' : profile.financial_currency || 'BYN';
+    const transaction = await insertRow('financial_transactions', { telegram_id: user.id, type: isIncome ? 'income' : 'expense', amount: Number(match[1].replace(/\s/g, '').replace(',', '.')), currency, category: 'other', description: text.slice(0, 500), occurred_at: new Date().toISOString(), source: 'text' });
+    return `Записал ${isIncome ? 'доход' : 'расход'} ${money(transaction.amount, transaction.currency)}. Категорию можно уточнить сообщением, например: «это продукты».`;
+  }
+  const tx = intent.transaction || {};
+  const currency = /^[A-Z]{3}$/.test(String(tx.currency || intent.currency || '')) ? String(tx.currency || intent.currency) : snapshot.currency;
+  if (intent.action === 'record_transaction') {
+    if (!['income', 'expense'].includes(tx.type) || !(Number(tx.amount) > 0) || Number(tx.amount) > 1e9) return 'Уточни, пожалуйста, сумму и валюту. Пример: «купил продукты за 28 BYN».';
+    const uniqueId = intent.receipt_file_unique_id || null;
+    if (uniqueId && snapshot.transactions.some(row => row.receipt_file_unique_id === uniqueId)) return 'Этот чек уже был добавлен — повторно записывать не стал.';
+    const row = await insertRow('financial_transactions', { telegram_id: user.id, type: tx.type, amount: Number(Number(tx.amount).toFixed(2)), currency, category: String(tx.category || 'other').slice(0, 40), merchant: String(tx.merchant || '').slice(0, 120), description: String(tx.description || text).slice(0, 500), occurred_at: tx.occurred_at && !Number.isNaN(Date.parse(tx.occurred_at)) ? new Date(tx.occurred_at).toISOString() : new Date().toISOString(), payment_method: String(tx.payment_method || '').slice(0, 40), is_recurring: Boolean(tx.is_recurring), source: uniqueId ? 'receipt' : 'text', receipt_file_unique_id: uniqueId, receipt_items: Array.isArray(intent.receipt_items) ? intent.receipt_items.slice(0, 50) : [] });
+    await addEvent(user.id, null, 'finance_transaction_recorded', { transaction_id: row.id, type: row.type, amount: row.amount, currency: row.currency, category: row.category });
+    let warning = '';
+    if (row.type === 'expense') {
+      const budget = snapshot.budgets.find(item => item.active !== false && item.category === row.category && item.currency === row.currency);
+      if (budget) {
+        const monthStart = financialPeriod(snapshot.today, 'month', profile.timezone || 'Europe/Minsk');
+        const spent = snapshot.transactions.filter(item => item.type === 'expense' && item.category === row.category && item.currency === row.currency && new Date(item.occurred_at) >= monthStart).reduce((sum,item) => sum + Number(item.amount || 0), 0) + Number(row.amount);
+        if (spent >= Number(budget.amount)) warning = `\n⚠️ Лимит «${row.category}» достигнут: ${money(spent,row.currency)} из ${money(budget.amount,row.currency)}.`;
+        else if (spent >= Number(budget.amount) * .8) warning = `\n🔔 Уже использовано ${Math.round(spent/Number(budget.amount)*100)}% бюджета «${row.category}» (${money(spent,row.currency)} из ${money(budget.amount,row.currency)}).`;
+      }
+    }
+    return `${row.type === 'income' ? 'Записал доход' : 'Записал расход'}: ${money(row.amount, row.currency)}${row.merchant ? ` · ${row.merchant}` : ''}${row.category && row.category !== 'other' ? ` · ${row.category}` : ''}.${warning}`;
+  }
+  if (intent.action === 'set_currency') {
+    if (!/^[A-Z]{3}$/.test(String(intent.currency || ''))) return 'Не смог определить код валюты. Напиши, например: «установи основную валюту BYN».';
+    await updateProfile(user.id, { financial_currency: intent.currency });
+    return `Основная валюта установлена: ${intent.currency}. Новые записи без указанной валюты буду считать в ней.`;
+  }
+  if (intent.action === 'summary') {
+    const period = ['week', 'year', 'all'].includes(intent.period) ? intent.period : 'month';
+    const data = period === 'month' ? snapshot : await financialSnapshot(user.id, profile, period);
+    const labels = { week: 'за последние 7 дней', month: 'за этот месяц', year: 'за этот год', all: 'за всё время' };
+    const categories = Object.entries(data.expensesByCategory).sort((a,b) => b[1]-a[1]).slice(0, 5).map(([name, amount]) => `• ${name}: ${money(amount, data.currency)}`).join('\n');
+    const otherCurrencies = new Set(data.selected.map(row => row.currency).filter(value => value !== data.currency));
+    let pace = '';
+    if (period === 'month') {
+      const [, month, day] = data.today.split('-').map(Number);
+      const daysInMonth = new Date(Date.UTC(Number(data.today.slice(0,4)), month, 0)).getUTCDate();
+      const forecast = data.expenses / Math.max(1, day) * daysInMonth;
+      pace = `\nТемп расходов: около ${money(forecast, data.currency)} за месяц, если сохранится текущий ритм.${data.income > 0 && forecast > data.income ? '\n⚠️ При таком темпе расходы могут превысить учтённые доходы.' : ''}`;
+    }
+    const activeBudgets = data.budgets.filter(item => item.active !== false && item.currency === data.currency);
+    const budgetWarnings = period === 'month' ? activeBudgets.map(b => { const used = data.expensesByCategory[b.category] || 0; const pct = used / Number(b.amount); return pct >= .8 ? `\n• Лимит «${b.category}»: ${money(used,data.currency)} из ${money(b.amount,data.currency)} (${Math.round(pct*100)}%)` : ''; }).filter(Boolean).join('') : '';
+    return `Финансы ${labels[period]} (${data.currency}):\n📥 Доходы: ${money(data.income, data.currency)}\n📤 Расходы: ${money(data.expenses, data.currency)}\n${data.income-data.expenses >= 0 ? 'Разница' : 'Дефицит'}: ${money(Math.abs(data.income-data.expenses), data.currency)}${categories ? `\n\nРасходы по категориям:\n${categories}` : '\n\nРасходов пока нет.'}${pace}${budgetWarnings ? `\n\nЛимиты, близкие к превышению:${budgetWarnings}` : ''}${otherCurrencies.size ? `\n\nОтдельно в других валютах: ${[...otherCurrencies].join(', ')} (без пересчёта).` : ''}`;
+  }
+  if (intent.action === 'set_budget') {
+    const budget = intent.budget || {};
+    if (!budget.category || !(Number(budget.amount) > 0)) return 'Укажи категорию и сумму, например: «бюджет на продукты 400 BYN в месяц».';
+    const rows = await listRows('financial_budgets', user.id, { limit: 200 });
+    const old = rows.find(row => row.category.toLowerCase() === String(budget.category).toLowerCase() && row.currency === currency && row.active !== false);
+    if (old) await updateRow('financial_budgets', user.id, old.id, { amount: Number(budget.amount), period: 'month', active: true });
+    else await insertRow('financial_budgets', { telegram_id: user.id, category: String(budget.category).slice(0, 40), amount: Number(budget.amount), currency, period: 'month', active: true });
+    return `Бюджет на «${budget.category}»: ${money(budget.amount, currency)} в месяц. Буду показывать потрачено и предупреждать при приближении к лимиту.`;
+  }
+  if (intent.action === 'list_budgets') {
+    const budgets = snapshot.budgets.filter(item => item.active !== false);
+    if (!budgets.length) return 'Активных бюджетов пока нет. Например: «бюджет на продукты 400 BYN в месяц».';
+    const spent = snapshot.selected.filter(item => item.type === 'expense');
+    return `Бюджеты за этот месяц:\n${budgets.map(b => { const used = spent.filter(row => row.category === b.category && row.currency === b.currency).reduce((sum,row) => sum+Number(row.amount),0); return `• ${b.category}: ${money(used,b.currency)} из ${money(b.amount,b.currency)} (${Math.round(used/Number(b.amount)*100)}%)`; }).join('\n')}`;
+  }
+  if (intent.action === 'list_recurring') {
+    const recurring = snapshot.transactions.filter(item => item.type === 'expense' && item.is_recurring);
+    return recurring.length ? `Регулярные платежи, которые я записал:\n${recurring.slice(0, 20).map(item => `• ${item.merchant || item.description}: ${money(item.amount,item.currency)} · ${localDateKey(new Date(item.occurred_at),profile.timezone)}`).join('\n')}\n\nОни пока показываются как отдельные списания; прогноз обязательных платежей можно добавить после накопления истории.` : 'Регулярные платежи пока не отмечены. При записи добавь «это ежемесячная подписка», и я помечу её.';
+  }
+  if (intent.action === 'create_goal') {
+    const goal = intent.goal || {};
+    if (!goal.name || !(Number(goal.target_amount) > 0)) return 'Для цели нужны название и сумма. Например: «хочу накопить 3000 BYN на отпуск к июлю».';
+    const row = await insertRow('financial_goals', { telegram_id: user.id, name: String(goal.name).slice(0, 120), target_amount: Number(goal.target_amount), current_amount: 0, currency, target_date: goal.target_date && !Number.isNaN(Date.parse(goal.target_date)) ? new Date(goal.target_date).toISOString().slice(0,10) : null, status: 'active' });
+    return `Создал цель «${row.name}» — ${money(row.target_amount, row.currency)}. Пополнить её можно сообщением «отложил 50 на ${row.name}».`;
+  }
+  if (intent.action === 'list_goals') {
+    const goals = snapshot.goals.filter(item => item.status !== 'completed');
+    return goals.length ? `Цели накоплений:\n${goals.map(goal => { const pct = Math.min(100, Math.round(Number(goal.current_amount)/Number(goal.target_amount)*100)); return `• ${goal.name}: ${money(goal.current_amount,goal.currency)} из ${money(goal.target_amount,goal.currency)} (${pct}%)${goal.target_date ? ` · до ${goal.target_date}` : ''}`; }).join('\n')}` : 'Активных целей накоплений пока нет.';
+  }
+  if (intent.action === 'contribute_goal') {
+    const goal = snapshot.goals.find(item => item.status !== 'completed' && (!intent.goal_query || item.name.toLowerCase().includes(String(intent.goal_query).toLowerCase())));
+    const amount = Number(intent.contribution_amount);
+    if (!goal || !(amount > 0)) return goal ? 'Сколько добавить к цели?' : 'Не нашёл эту цель. Напиши «мои цели», чтобы посмотреть список.';
+    const current = Number(goal.current_amount || 0) + amount;
+    await updateRow('financial_goals', user.id, goal.id, { current_amount: current, status: current >= Number(goal.target_amount) ? 'completed' : 'active' });
+    await insertRow('financial_transactions', { telegram_id: user.id, type: 'saving', amount, currency: goal.currency, category: 'savings', description: `Пополнение цели: ${goal.name}`, occurred_at: new Date().toISOString(), source: 'goal' });
+    return `Добавил ${money(amount, goal.currency)} к цели «${goal.name}». Теперь накоплено ${money(current, goal.currency)} из ${money(goal.target_amount, goal.currency)}${current >= Number(goal.target_amount) ? ' 🎉 Цель достигнута!' : '.'}`;
+  }
+  if (intent.action === 'search') {
+    const q = String(intent.query || '').toLocaleLowerCase('ru');
+    const found = snapshot.transactions.filter(row => `${row.description} ${row.merchant} ${row.category}`.toLocaleLowerCase('ru').includes(q)).slice(0, 10);
+    return found.length ? `Нашёл операции:\n${found.map(row => `• ${localDateKey(new Date(row.occurred_at), profile.timezone)} · ${row.type === 'income' ? '+' : '−'}${money(row.amount,row.currency)} · ${row.merchant || row.category} · ${row.description}`).join('\n')}` : 'Подходящих финансовых операций не нашёл.';
+  }
+  if (intent.action === 'advice') {
+    const data = await financeAdvice(text, { currency: snapshot.currency, current_month_income: snapshot.income, current_month_expenses: snapshot.expenses, expenses_by_category: snapshot.expensesByCategory, budgets: snapshot.budgets, goals: snapshot.goals });
+    return data || 'Чтобы оценить покупку, напиши цену, цель покупки и примерно сколько свободно до следующего дохода. Я помогу спокойно взвесить приоритеты.';
+  }
+  return String(intent.reply || 'Могу записывать доходы и расходы, строить сводки, вести бюджеты и цели накоплений.').slice(0, 3500);
+}
+
+async function handleReceipt(message, user, profile) {
+  const photo = message.photo?.at(-1);
+  const document = message.document?.mime_type?.startsWith('image/') ? message.document : null;
+  const file = photo || document;
+  if (!file) return false;
+  if (!AI_CONFIGURED) { await notifyUser(message.chat.id, 'Чтобы распознавать чеки, добавь OPENROUTER_API_KEY и выбери vision-модель OpenRouter.'); return true; }
+  if (Number(file.file_size || 0) > 8 * 1024 * 1024) { await notifyUser(message.chat.id, 'Фото слишком большое для безопасной обработки (лимит 8 МБ). Пришли сжатое фото или напиши сумму текстом.'); return true; }
+  const fileInfo = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getFile?file_id=${encodeURIComponent(file.file_id)}`).then(response => response.json());
+  if (!fileInfo.ok || !fileInfo.result?.file_path) { await notifyUser(message.chat.id, 'Не удалось получить фото. Попробуй отправить чек ещё раз.'); return true; }
+  const imageResponse = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${fileInfo.result.file_path}`);
+  if (!imageResponse.ok) { await notifyUser(message.chat.id, 'Не удалось загрузить фото чека. Попробуй ещё раз.'); return true; }
+  const bytes = Buffer.from(await imageResponse.arrayBuffer());
+  const mime = document?.mime_type || (file.file_path?.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+  const receipt = await extractReceiptImage(bytes, mime, message.caption || '', profile.financial_currency || 'BYN');
+  if (!receipt || receipt.confidence < 0.45) { await notifyUser(message.chat.id, 'Не смог уверенно прочитать итоговую сумму на чеке. Напиши её текстом, например: «потратил 28 BYN на продукты».'); return true; }
+  const unique = file.file_unique_id;
+  const existing = await listRows('financial_transactions', user.id, { limit: 1500 });
+  if (existing.some(row => row.receipt_file_unique_id === unique)) { await notifyUser(message.chat.id, 'Этот чек уже записан, дубль не добавлял.'); return true; }
+  const row = await insertRow('financial_transactions', { telegram_id: user.id, type: 'expense', amount: receipt.amount, currency: receipt.currency, category: receipt.category, merchant: receipt.merchant, description: message.caption || `Покупка${receipt.merchant ? ` в ${receipt.merchant}` : ''}`, occurred_at: receipt.occurred_at, source: 'receipt', receipt_file_unique_id: unique, receipt_items: receipt.items });
+  await addEvent(user.id, null, 'finance_transaction_recorded', { transaction_id: row.id, source: 'receipt', amount: row.amount, currency: row.currency });
+  const items = receipt.items.slice(0, 5).map(item => `\n• ${item.name}${item.quantity > 1 ? ` ×${item.quantity}` : ''}: ${money(item.price, row.currency)}`).join('');
+  await notifyUser(message.chat.id, `Записал чек${row.merchant ? ` · ${row.merchant}` : ''}: ${money(row.amount, row.currency)} · ${row.category}.${items}\nЕсли данные распознаны неверно, напиши уточнение, чтобы я помог внести корректную запись.`);
+  return true;
+}
+
 async function sendJsonExport(chatId, value) {
   const form = new FormData();
   form.append('chat_id', String(chatId));
@@ -349,9 +506,10 @@ async function botMessage(update) {
   const user = { id: String(message.from.id), first_name: message.from.first_name || '', username: message.from.username || null };
   const profile = await getProfile(user.id, user);
   const text = String(message.text || '').trim();
+  if (message.photo?.length || message.document?.mime_type?.startsWith('image/')) { await handleReceipt(message, user, profile); return; }
   if (text.startsWith('/start')) {
     const markup = MINI_APP_ENABLED ? { keyboard: [[{ text: 'Открыть IKredo', web_app: { url: MINI_APP_URL } }]], resize_keyboard: true } : undefined;
-    await notifyUser(message.chat.id, `Привет, ${user.first_name || 'Кредо'}! Я IKredo — твой персональный ИИ-агент. Просто пиши сюда мысли, планы и задачи обычным языком. Я буду разбирать их и сохранять, а также помогу найти, изменить, перенести или завершить дело.${MINI_APP_ENABLED ? '\n\nMini App можно открыть кнопкой ниже.' : ''}\n\nПримеры:\n• Завтра в 10 позвонить маме\n• Покажи мои задачи на сегодня\n• Перенеси тренировку на субботу\n• Я закончил отчёт\n• Запомни, что я лучше работаю утром\n\n/help — что я умею`, markup);
+    await notifyUser(message.chat.id, `Привет, ${user.first_name || 'Кредо'}! Я IKredo — твой персональный ИИ-агент. Просто пиши сюда мысли, планы, задачи и финансовые операции обычным языком. Я буду разбирать их и сохранять, а также помогу найти, изменить, перенести или завершить дело.${MINI_APP_ENABLED ? '\n\nMini App можно открыть кнопкой ниже.' : ''}\n\nПримеры:\n• Завтра в 10 позвонить маме\n• Покажи мои задачи на сегодня\n• Перенеси тренировку на субботу\n• Я закончил отчёт\n• Купил продукты за 28 BYN\n• Получил зарплату 1800 BYN\n• Запомни, что я лучше работаю утром\n\n/help — что я умею`, markup);
   } else if (text === '/today') {
     const tasks = await listRows('tasks', user.id, { all: false });
     const today = localDateKey(new Date(), profile.timezone);
@@ -389,7 +547,7 @@ async function botMessage(update) {
     const adapted = review && !review.response ? await adaptPlanForTomorrow(user.id, profile) : null;
     await notifyUser(message.chat.id, adapted ? `Записал. На завтра перенёс ${adapted.carried_count} незавершённых дел, в расписание поставил ${adapted.scheduled_count}.` : 'Записал в вечерний обзор. Учту это в планировании.');
   } else if (text === '/help') {
-    await notifyUser(message.chat.id, 'Просто пиши мне обычными сообщениями. Я умею добавлять одну или несколько задач, показывать и искать их, переносить, менять и отмечать выполненными, сохранять заметки и факты о тебе, менять предпочтения. Удаление задачи подтверждается отдельно.\n\nПримеры:\n«Завтра купить корм»\n«Какие задачи просрочены?»\n«Перенеси звонок с банком на понедельник в 12»\n«Отчёт готов»\n«Запомни: не ставить встречи раньше 10»\n\nКоманды: /today, /plan, /add, /inbox, /reflect.');
+    await notifyUser(message.chat.id, 'Просто пиши мне обычными сообщениями. Я веду задачи, заметки и личные факты, а также финансовый журнал. Можно присылать фото чеков, записывать доходы и расходы, смотреть сводки, задавать бюджеты и цели накоплений. Удаление задачи и аккаунта требует отдельного подтверждения.\n\nПримеры:\n«Завтра купить корм»\n«Какие задачи просрочены?»\n«Купил продукты за 28 BYN»\n«Получил зарплату 1800 BYN»\n«Сколько потратил за этот месяц?»\n«Бюджет на кафе 150 BYN в месяц»\n«Хочу накопить 3000 BYN на отпуск»\n«Стоит ли сейчас покупать новый телефон за 1200 BYN?»\n\nКоманды: /today, /plan, /add, /inbox, /reflect.');
   } else if (text && !text.startsWith('/')) {
     const pendingEvents = await listRows('events', user.id, { limit: 40 });
     const pendingAccountDelete = pendingEvents.find(event => event.type === 'pending_account_delete' && Date.now() - new Date(event.details?.requested_at || event.created_at).getTime() < 15 * 60_000);
@@ -415,7 +573,7 @@ async function botMessage(update) {
         await addEvent(user.id, null, 'reflection', { response: text.slice(0, 2000), day_key: today });
         await notifyUser(message.chat.id, `Сохранил вечерний вывод. На завтра перенёс ${adapted.carried_count} незавершённых дел, в расписание поставил ${adapted.scheduled_count}.`);
       } else {
-        const answer = await agentReply(user, message.chat.id, text, profile);
+        const answer = FINANCE_HINT.test(text) ? await financeTextReply(user, message.chat.id, text, profile) : await agentReply(user, message.chat.id, text, profile);
         await notifyUser(message.chat.id, answer);
       }
     }

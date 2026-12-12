@@ -7,6 +7,7 @@ create table if not exists public.ikredo_profiles (
   timezone text not null default 'Europe/Minsk',
   workday_start text not null default '09:00', workday_end text not null default '17:00',
   quiet_start text not null default '22:30', quiet_end text not null default '08:00',
+  financial_currency text not null default 'BYN',
   daily_capacity_minutes integer not null default 360,
   buffer_minutes integer not null default 15,
   preferred_focus_minutes integer not null default 25,
@@ -32,6 +33,7 @@ alter table public.ikredo_profiles add column if not exists energy_level integer
 alter table public.ikredo_profiles add column if not exists mood_level integer not null default 3;
 alter table public.ikredo_profiles add column if not exists productive_hours jsonb not null default '[]'::jsonb;
 alter table public.ikredo_profiles add column if not exists projects jsonb not null default '[]'::jsonb;
+alter table public.ikredo_profiles add column if not exists financial_currency text not null default 'BYN';
 
 create table if not exists public.ikredo_tasks (
   id uuid primary key default gen_random_uuid(),
@@ -104,12 +106,51 @@ create table if not exists public.ikredo_memories (
   created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
 
+-- Personal finance ledger. Receipt images are processed transiently; only extracted fields and Telegram's opaque deduplication id are stored.
+create table if not exists public.ikredo_financial_transactions (
+  id uuid primary key default gen_random_uuid(),
+  telegram_id bigint not null,
+  type text not null check (type in ('income', 'expense', 'saving')),
+  amount numeric(14,2) not null check (amount > 0),
+  currency text not null default 'BYN' check (currency ~ '^[A-Z]{3}$'),
+  category text not null default 'other',
+  merchant text not null default '',
+  description text not null default '',
+  occurred_at timestamptz not null default now(),
+  payment_method text not null default '',
+  is_recurring boolean not null default false,
+  source text not null default 'text' check (source in ('text', 'receipt', 'goal', 'import')),
+  receipt_file_unique_id text,
+  receipt_items jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create table if not exists public.ikredo_financial_budgets (
+  id uuid primary key default gen_random_uuid(), telegram_id bigint not null,
+  category text not null, amount numeric(14,2) not null check (amount > 0),
+  currency text not null default 'BYN' check (currency ~ '^[A-Z]{3}$'),
+  period text not null default 'month' check (period in ('week', 'month')),
+  active boolean not null default true,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create table if not exists public.ikredo_financial_goals (
+  id uuid primary key default gen_random_uuid(), telegram_id bigint not null,
+  name text not null, target_amount numeric(14,2) not null check (target_amount > 0),
+  current_amount numeric(14,2) not null default 0 check (current_amount >= 0),
+  currency text not null default 'BYN' check (currency ~ '^[A-Z]{3}$'),
+  target_date date, status text not null default 'active' check (status in ('active', 'completed', 'paused')),
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+
 create index if not exists ikredo_tasks_user_schedule_idx on public.ikredo_tasks (telegram_id, scheduled_at asc) where status = 'open';
 create index if not exists ikredo_tasks_due_reminders_idx on public.ikredo_tasks (scheduled_at asc) where status = 'open' and reminder_sent_at is null;
 create index if not exists ikredo_tasks_user_deadline_idx on public.ikredo_tasks (telegram_id, deadline_at) where status = 'open';
 create index if not exists ikredo_events_user_time_idx on public.ikredo_events (telegram_id, created_at desc);
 create index if not exists ikredo_inbox_user_status_idx on public.ikredo_inbox (telegram_id, status, created_at desc);
 create index if not exists ikredo_memories_user_time_idx on public.ikredo_memories (telegram_id, updated_at desc);
+create index if not exists ikredo_finance_transactions_user_time_idx on public.ikredo_financial_transactions (telegram_id, occurred_at desc);
+create unique index if not exists ikredo_finance_receipt_dedupe_idx on public.ikredo_financial_transactions (telegram_id, receipt_file_unique_id) where receipt_file_unique_id is not null;
+create index if not exists ikredo_finance_budgets_user_idx on public.ikredo_financial_budgets (telegram_id, active, category);
+create index if not exists ikredo_finance_goals_user_idx on public.ikredo_financial_goals (telegram_id, status, created_at desc);
 
 -- Service-role access stays on the server. Never put this key into Mini App JS.
 alter table public.ikredo_profiles enable row level security;
@@ -119,3 +160,6 @@ alter table public.ikredo_inbox enable row level security;
 alter table public.ikredo_checkins enable row level security;
 alter table public.ikredo_reviews enable row level security;
 alter table public.ikredo_memories enable row level security;
+alter table public.ikredo_financial_transactions enable row level security;
+alter table public.ikredo_financial_budgets enable row level security;
+alter table public.ikredo_financial_goals enable row level security;

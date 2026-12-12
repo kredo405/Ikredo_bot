@@ -8,7 +8,7 @@ const DATA_FILE = path.join(ROOT, 'local', '.local-data.json');
 export const isSupabase = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 const baseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const demo = { profiles: [], tasks: [], events: [], inbox: [], checkins: [], reviews: [], memories: [] };
+const demo = { profiles: [], tasks: [], events: [], inbox: [], checkins: [], reviews: [], memories: [], financial_transactions: [], financial_budgets: [], financial_goals: [] };
 
 if (!isSupabase && existsSync(DATA_FILE)) {
   try { Object.assign(demo, JSON.parse(readFileSync(DATA_FILE, 'utf8'))); }
@@ -43,14 +43,14 @@ export async function getProfile(id, identity = {}) {
   }
   let profile = demo.profiles.find(row => String(row.telegram_id) === String(id));
   if (!profile) {
-    profile = { telegram_id: id, first_name: identity.first_name || '', username: identity.username || null, timezone: 'Europe/Minsk', workday_start: '09:00', workday_end: '17:00', quiet_start: '22:30', quiet_end: '08:00', daily_capacity_minutes: 360, buffer_minutes: 15, preferred_focus_minutes: 25, hint_style: 'concise', reminders_enabled: true, morning_review_time: '08:30', evening_review_time: '20:30', energy_level: 3, mood_level: 3, created_at: new Date().toISOString() };
+    profile = { telegram_id: id, first_name: identity.first_name || '', username: identity.username || null, timezone: 'Europe/Minsk', financial_currency: 'BYN', workday_start: '09:00', workday_end: '17:00', quiet_start: '22:30', quiet_end: '08:00', daily_capacity_minutes: 360, buffer_minutes: 15, preferred_focus_minutes: 25, hint_style: 'concise', reminders_enabled: true, morning_review_time: '08:30', evening_review_time: '20:30', energy_level: 3, mood_level: 3, created_at: new Date().toISOString() };
     demo.profiles.push(profile); saveDemo();
   }
   return profile;
 }
 
 export async function updateProfile(id, patch) {
-  const allowed = ['timezone', 'workday_start', 'workday_end', 'quiet_start', 'quiet_end', 'daily_capacity_minutes', 'buffer_minutes', 'preferred_focus_minutes', 'hint_style', 'reminders_enabled', 'morning_review_time', 'evening_review_time', 'energy_level', 'mood_level', 'productive_hours', 'projects', 'updated_at'];
+  const allowed = ['timezone', 'financial_currency', 'workday_start', 'workday_end', 'quiet_start', 'quiet_end', 'daily_capacity_minutes', 'buffer_minutes', 'preferred_focus_minutes', 'hint_style', 'reminders_enabled', 'morning_review_time', 'evening_review_time', 'energy_level', 'mood_level', 'productive_hours', 'projects', 'updated_at'];
   const safe = Object.fromEntries(Object.entries(patch).filter(([key]) => allowed.includes(key)));
   safe.updated_at = new Date().toISOString();
   if (isSupabase) {
@@ -63,7 +63,7 @@ export async function updateProfile(id, patch) {
 }
 
 export async function listRows(table, userId, { all = true, limit = 1000 } = {}) {
-  const config = { tasks: { order: 'scheduled_at.asc.nullslast,created_at.desc' }, inbox: { order: 'created_at.desc' }, events: { order: 'created_at.desc' }, checkins: { order: 'day_key.desc' }, reviews: { order: 'day_key.desc' }, memories: { order: 'updated_at.desc' } }[table];
+  const config = { tasks: { order: 'scheduled_at.asc.nullslast,created_at.desc' }, inbox: { order: 'created_at.desc' }, events: { order: 'created_at.desc' }, checkins: { order: 'day_key.desc' }, reviews: { order: 'day_key.desc' }, memories: { order: 'updated_at.desc' }, financial_transactions: { order: 'occurred_at.desc' }, financial_budgets: { order: 'created_at.desc' }, financial_goals: { order: 'created_at.desc' } }[table];
   if (!config) throw new Error('Unsupported data collection.');
   if (isSupabase) {
     const rows = [];
@@ -125,13 +125,13 @@ export async function findRow(table, userId, id) {
 
 export async function userData(userId) {
   const profile = await getProfile(userId);
-  const [tasks, inbox, events, checkins, reviews, memories] = await Promise.all(['tasks', 'inbox', 'events', 'checkins', 'reviews', 'memories'].map(table => listRows(table, userId, { all: true, limit: 5000 })));
-  return { profile, tasks, inbox, events, checkins, reviews, memories };
+  const [tasks, inbox, events, checkins, reviews, memories, financial_transactions, financial_budgets, financial_goals] = await Promise.all(['tasks', 'inbox', 'events', 'checkins', 'reviews', 'memories', 'financial_transactions', 'financial_budgets', 'financial_goals'].map(table => listRows(table, userId, { all: true, limit: 5000 })));
+  return { profile, tasks, inbox, events, checkins, reviews, memories, financial_transactions, financial_budgets, financial_goals };
 }
 
 export async function deleteUser(userId) {
   if (isSupabase) {
-    for (const table of ['ikredo_events', 'ikredo_checkins', 'ikredo_reviews', 'ikredo_inbox', 'ikredo_memories', 'ikredo_tasks', 'ikredo_profiles']) {
+    for (const table of ['ikredo_events', 'ikredo_checkins', 'ikredo_reviews', 'ikredo_inbox', 'ikredo_memories', 'ikredo_financial_transactions', 'ikredo_financial_budgets', 'ikredo_financial_goals', 'ikredo_tasks', 'ikredo_profiles']) {
       const q = new URLSearchParams({ telegram_id: `eq.${userId}` });
       await rest(table, { method: 'DELETE', query: q.toString() });
     }

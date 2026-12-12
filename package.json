@@ -1,28 +1,14 @@
 {
-  "name": "ikredo-telegram-bot",
-  "version": "1.0.0",
+  "name": "ikredo",
   "private": true,
   "type": "module",
-  "scripts": {
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "dev": "nodemon --watch src --ext ts,json --exec \"tsx src/index.ts\"",
-    "set:webhook": "tsx src/scripts/setWebhook.ts"
-  },
-  "engines": {
-    "node": ">=20"
-  },
-  "dependencies": {
-    "@supabase/supabase-js": "^2.105.4",
-    "dotenv": "^16.4.5",
-    "express": "^4.21.1",
-    "nodemon": "^3.1.14",
-    "telegraf": "^4.16.3"
-  },
   "devDependencies": {
-    "@types/express": "^4.17.21",
-    "@types/node": "^22.10.1",
-    "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "@tgcloud/cli": "^0.2.0"
+  },
+  "scripts": {
+    "deploy": "tgcloud push",
+    "status": "tgcloud status",
+    "run": "tgcloud run",
+    "dev:local": "node local/server.mjs"
   }
 }

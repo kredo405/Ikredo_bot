@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+local/.local-data.json
+.tgcloud/
+node_modules/

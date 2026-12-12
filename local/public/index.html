@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101114">
+  <meta name="description" content="IKredo — личный помощник по задачам, планированию и фокусу">
+  <title>IKredo — личный помощник</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="IKredo"><span class="brand-mark">i</span><span>IKredo</span></a>
+      <div class="top-actions"><span class="sync-label" id="syncLabel">Загрузка</span><button class="icon-button" id="refreshButton" aria-label="Обновить">↻</button></div>
+    </header>
+
+    <main>
+      <section class="greeting">
+        <p class="eyebrow" id="todayLabel">ТВОЙ ДЕНЬ, ПОД КОНТРОЛЕМ</p>
+        <h1 id="greetingTitle">Привет, Кредо<span class="wave">✳</span></h1>
+        <p class="subtitle">Сначала главное. Остальное разложим по шагам.</p>
+      </section>
+
+      <nav class="tabs" aria-label="Разделы IKredo">
+        <button class="tab active" data-view="plan">План <span class="tab-count" id="navTaskCount">0</span></button>
+        <button class="tab" data-view="inbox">Входящие <span class="tab-count" id="navInboxCount">0</span></button>
+        <button class="tab" data-view="archive">Архив</button>
+        <button class="tab" data-view="settings">Настройки</button>
+      </nav>
+
+      <section class="view active" id="view-plan">
+        <div class="energy-checkin panel">
+          <div class="checkin-copy"><span class="micro-label">КАКОЙ СЕГОДНЯ ЗАПАС ЭНЕРГИИ?</span><p>Подстрою рекомендации под твоё состояние.</p></div>
+          <div class="energy-picks" id="energyPicks" aria-label="Уровень энергии">
+            <button data-energy="1" title="Очень мало">1</button><button data-energy="2" title="Ниже обычного">2</button><button data-energy="3" title="Обычно">3</button><button data-energy="4" title="Хорошо">4</button><button data-energy="5" title="Много">5</button>
+          </div>
+          <div class="mood-row"><span>Настроение</span><input id="moodInput" type="range" min="1" max="5" value="3" aria-label="Настроение"><span id="moodLabel">Нормально</span></div>
+        </div>
+
+        <section class="focus-card" id="focusCard" hidden>
+          <div class="focus-top"><span class="focus-label"><span class="live-dot"></span> СЛЕДУЮЩИЙ ФОКУС</span><span class="focus-time" id="focusTime"></span></div>
+          <h2 id="focusTitle"></h2><p id="focusTip"></p>
+          <div class="focus-actions"><button class="small-button light" id="focusStart">Начать фокус · <span id="focusDuration">25</span> мин</button><button class="small-button quiet" id="reviewMorning">Обзор дня</button></div>
+        </section>
+
+        <section class="quick-start panel">
+          <div class="section-heading compact"><div><h2>Есть свободное время?</h2><p>Подберу подходящую задачу с учётом энергии.</p></div><span class="heading-mark">✦</span></div>
+          <div class="quick-buttons"><button data-minutes="5">5 минут</button><button data-minutes="15">15 минут</button><button data-minutes="30">30 минут</button><button data-minutes="60">1 час</button></div>
+          <div class="suggestion-box" id="suggestionBox" hidden></div>
+        </section>
+
+        <section class="planner panel">
+          <div class="section-heading"><div><p class="micro-label">УМНОЕ РАСПИСАНИЕ</p><h2>Свободные окна</h2></div><button class="icon-button small" id="autoPlanButton" title="Разложить задачи по окнам">✦</button></div>
+          <div id="loadWarning" class="load-warning" hidden></div>
+          <div class="week-strip" id="weekStrip"></div>
+          <div class="window-list" id="windowList"></div>
+          <p class="buffer-note">В план заложен буфер <span id="bufferSummary">15</span> мин между разными делами.</p>
+        </section>
+
+        <section class="task-section">
+          <div class="section-heading task-heading"><div><h2>Твой список</h2><p id="taskCount">Задачи, которые можно выполнить</p></div><button class="add-button" id="addButton"><span>＋</span> Добавить</button></div>
+          <div class="task-filters"><button class="filter active" data-filter="open">Активные <span id="openCount">0</span></button><button class="filter" data-filter="done">Завершённые <span id="doneCount">0</span></button><button class="filter" data-filter="all">Все</button></div>
+          <div class="task-list" id="taskList" aria-live="polite"></div>
+          <div class="empty-state" id="emptyState" hidden><div class="empty-icon">✳</div><h3>План пока свободен</h3><p>Сбрось всё из головы во «Входящие» или добавь первое дело.</p><button class="primary-button" id="emptyAddButton">Добавить задачу</button></div>
+        </section>
+
+        <section class="insights panel">
+          <div class="section-heading"><div><p class="micro-label">ПОСЛЕДНИЕ 7 ДНЕЙ</p><h2>Как движется план</h2></div><span class="heading-mark">◒</span></div>
+          <div class="stats-grid" id="statsGrid"></div>
+          <div class="insight-note" id="insightNote">Собираю данные, чтобы замечать повторяющиеся сложности и точнее планировать.</div>
+          <button class="text-button" id="reviewEvening">Подвести итоги дня <span>→</span></button>
+        </section>
+      </section>
+
+      <section class="view" id="view-inbox">
+        <div class="section-heading page-heading"><div><p class="micro-label">ВХОДЯЩИЕ</p><h2>Освободи голову</h2><p>Сохраняй идеи без сортировки. IKredo поможет превратить их в план.</p></div></div>
+        <form class="inbox-compose panel" id="inboxForm"><textarea id="inboxInput" rows="3" maxlength="4000" placeholder="Задача, мысль, обещание себе…"></textarea><div class="compose-footer"><span>Можно писать свободно — разберём потом.</span><button class="primary-button">Быстро сохранить <span>→</span></button></div></form>
+        <div class="inbox-list" id="inboxList"></div>
+        <div class="empty-state" id="inboxEmpty" hidden><div class="empty-icon">↘</div><h3>Входящие пусты</h3><p>Записывай сюда всё, о чём не хочешь забыть.</p></div>
+      </section>
+
+      <section class="view" id="view-archive">
+        <div class="section-heading page-heading"><div><p class="micro-label">ПАМЯТЬ IKREDO</p><h2>Архив решений</h2><p>Ищи по задаче, заметкам, проекту или тому, чем всё закончилось.</p></div></div>
+        <form class="search-form" id="searchForm"><span>⌕</span><input id="searchInput" type="search" placeholder="Например: что я решил по ремонту?" autocomplete="off"><button aria-label="Искать">Искать</button></form>
+        <div class="archive-results" id="archiveResults"><div class="archive-hint">Завершённые задачи и заметки появятся здесь. Введи запрос обычными словами.</div></div>
+      </section>
+
+      <section class="view" id="view-settings">
+        <div class="section-heading page-heading"><div><p class="micro-label">ПОД ТВОЙ РИТМ</p><h2>Настройки IKredo</h2><p>Рабочее окно, напоминания, тихие часы и подсказки.</p></div></div>
+        <form class="settings-form panel" id="settingsForm">
+          <div class="settings-section"><h3>Мой день</h3><div class="settings-grid"><label>Начало дня<input name="workday_start" type="time"></label><label>Конец дня<input name="workday_end" type="time"></label><label>Часовой пояс<select name="timezone"><option>Europe/Minsk</option><option>Europe/Moscow</option><option>Europe/Warsaw</option><option>Europe/Berlin</option><option>Europe/London</option><option>America/New_York</option><option>Asia/Dubai</option><option>Asia/Tokyo</option></select></label><label>Вместимость дня, мин<input name="daily_capacity_minutes" type="number" min="60" max="900" step="30"></label><label>Буфер переключения, мин<input name="buffer_minutes" type="number" min="0" max="60" step="5"></label><label>Обычный фокус, мин<input name="preferred_focus_minutes" type="number" min="5" max="120" step="5"></label></div></div>
+          <div class="settings-section"><h3>Напоминания и обзоры</h3><div class="settings-grid"><label>Тихий режим с<input name="quiet_start" type="time"></label><label>Тихий режим до<input name="quiet_end" type="time"></label><label>Старт дня<input name="morning_review_time" type="time"></label><label>Вечерний обзор<input name="evening_review_time" type="time"></label></div><label class="toggle-row"><span><strong>Умные напоминания</strong><small>Учитывать тихие часы и зависимости</small></span><input name="reminders_enabled" type="checkbox"></label></div>
+          <div class="settings-section"><h3>Стиль помощника</h3><div class="settings-grid"><label>Подсказки<select name="hint_style"><option value="concise">Кратко и по делу</option><option value="supportive">Мягко поддерживать</option><option value="direct">Прямо и требовательно</option></select></label></div></div>
+          <button class="primary-button">Сохранить настройки <span>→</span></button>
+        </form>
+        <section class="privacy-panel panel"><div class="section-heading"><div><p class="micro-label">ПРИВАТНОСТЬ НА УСТРОЙСТВЕ</p><h2>Закрытые заметки</h2><p>Локальный PIN скрывает названия приватных задач и заметки на этом устройстве.</p></div><span class="heading-mark">⌑</span></div><div class="privacy-status" id="privacyStatus"></div><button class="secondary-button" id="pinSetupButton">Настроить PIN</button></section>
+        <section class="backup-panel panel"><div class="section-heading"><div><p class="micro-label">ТВОИ ДАННЫЕ</p><h2>Экспорт и удаление</h2><p>Скачай резервную копию JSON или безвозвратно удали данные аккаунта.</p></div></div><div class="backup-actions"><button class="secondary-button" id="exportButton">Скачать резервную копию</button><button class="danger-button" id="deleteAccountButton">Удалить все данные</button></div></section>
+        <p class="settings-footnote">IKredo хранит PIN только в браузере этого устройства. При включённом ИИ заголовок и контекст задач могут отправляться настроенному ИИ-провайдеру.</p>
+      </section>
+    </main>
+    <footer><span class="status-dot"></span><span id="connectionStatus">Соединяемся…</span><span class="footer-spacer"></span><span>IKredo · личное пространство</span></footer>
+  </div>
+
+  <dialog id="taskDialog"><form id="taskForm"><div class="dialog-head"><div><p class="eyebrow">ПЛАНИРУЕМ БЕЗ ПЕРЕГРУЗА</p><h2 id="taskDialogTitle">Новая задача</h2></div><button type="button" class="icon-button close-button" data-close="taskDialog">×</button></div>
+    <label class="field-label" for="titleInput">Что нужно сделать?</label><input id="titleInput" name="title" maxlength="240" placeholder="Например: подготовить презентацию" required autocomplete="off">
+    <label class="field-label" for="notesInput">Контекст и заметки <span class="optional">необязательно</span></label><textarea id="notesInput" name="notes" rows="2" maxlength="4000" placeholder="Что важно учесть? С чего уже начал?"></textarea>
+    <div class="field-row"><label class="field grow">Начать<input id="scheduledInput" name="scheduled_at" type="datetime-local"></label><label class="field grow">Дедлайн<input id="deadlineInput" name="deadline_at" type="datetime-local"></label></div>
+    <div class="field-row"><label class="field grow">Оценка, минут<input id="durationInput" name="estimated_minutes" type="number" min="5" max="1440" step="5" placeholder="25"></label><label class="field grow">Приоритет<select id="priorityInput" name="priority"><option value="normal">Обычный</option><option value="high">Высокий</option><option value="low">Низкий</option></select></label></div>
+    <div class="field-row"><label class="field grow">Энергия, 1–5<input id="taskEnergyInput" name="energy_required" type="range" min="1" max="5" value="3"></label><label class="field grow">Проект<input id="projectInput" name="project" maxlength="80" placeholder="Дом, работа…"></label></div>
+    <div class="field-row"><label class="field grow">Контекст / место<input id="contextInput" name="context" maxlength="80" placeholder="Дома, за компьютером…"></label><label class="field grow">Повтор<input id="recurrenceInput" name="recurrence_text" maxlength="160" placeholder="Каждый будний день утром"></label></div>
+    <label class="field-label" for="dependencyInput">Сначала выполнить <span class="optional">зависимости</span></label><select id="dependencyInput" name="dependency_ids" multiple size="3" class="dependency-select"></select>
+    <label class="toggle-row private-toggle"><span><strong>Приватная задача</strong><small>Скрыть текст под локальным PIN; напоминание будет нейтральным</small></span><input id="privateInput" name="is_private" type="checkbox"></label>
+    <div class="ai-preview" id="aiPreview"><span class="ai-icon">✦</span><span>После сохранения составлю шаги, критерии готовности и оценку.</span></div>
+    <div class="dialog-actions"><button type="button" class="secondary-button" data-close="taskDialog">Отмена</button><button class="primary-button" id="saveButton">Добавить и разложить <span>→</span></button></div>
+  </form></dialog>
+
+  <dialog id="postponeDialog"><form id="postponeForm"><div class="dialog-head"><div><p class="eyebrow">ПЕРЕНОС БЕЗ ВИНЫ</p><h2>Когда вернёмся?</h2></div><button type="button" class="icon-button close-button" data-close="postponeDialog">×</button></div><label class="field-label">Новое время<input id="postponeTime" type="datetime-local" required></label><label class="field-label">Почему переносишь?</label><select id="postponeReason"><option>Появилось срочное дело</option><option>Оценил длительность слишком оптимистично</option><option>Не хватает энергии</option><option>Жду информацию или ответ</option><option>Неясен следующий шаг</option><option>Другое</option></select><label class="field-label">Что изменить в плане?<textarea id="postponeNote" rows="2" placeholder="Например: разбить на два подхода"></textarea></label><div class="dialog-actions"><button type="button" class="secondary-button" data-close="postponeDialog">Оставить как есть</button><button class="primary-button">Перенести и сохранить причину</button></div></form></dialog>
+
+  <dialog id="helpDialog"><form method="dialog"><div class="dialog-head"><div><p class="eyebrow">РЕЖИМ «ЗАСТРЯЛ»</p><h2>Найдём следующий шаг</h2></div><button class="icon-button close-button" value="cancel">×</button></div><div id="helpContent" class="help-content"></div><div class="dialog-actions"><button class="primary-button" value="default">Понятно</button></div></form></dialog>
+  <dialog id="reviewDialog"><form id="reviewForm"><div class="dialog-head"><div><p class="eyebrow">КРАТКОЕ ОСМЫСЛЕНИЕ</p><h2 id="reviewTitle">Обзор дня</h2></div><button type="button" class="icon-button close-button" data-close="reviewDialog">×</button></div><div id="reviewContent" class="review-content"></div><label class="field-label">Что запомнить или перенести?<textarea id="reviewResponse" rows="3" placeholder="Одной-двух фраз достаточно"></textarea></label><div class="dialog-actions"><button type="button" class="secondary-button" data-close="reviewDialog">Позже</button><button class="primary-button">Сохранить вывод</button></div></form></dialog>
+  <dialog id="pinDialog"><form id="pinForm"><div class="dialog-head"><div><p class="eyebrow">ПРИВАТНОСТЬ</p><h2 id="pinTitle">Настроить PIN</h2></div><button type="button" class="icon-button close-button" data-close="pinDialog">×</button></div><label class="field-label" for="pinInput">PIN-код, 4–12 цифр</label><input id="pinInput" inputmode="numeric" pattern="[0-9]{4,12}" minlength="4" maxlength="12" autocomplete="new-password" required><label class="field-label" id="pinConfirmLabel" for="pinConfirmInput">Повтори PIN</label><input id="pinConfirmInput" inputmode="numeric" pattern="[0-9]{4,12}" minlength="4" maxlength="12" autocomplete="new-password"><div class="dialog-actions"><button type="button" class="secondary-button" data-close="pinDialog">Отмена</button><button class="primary-button">Подтвердить</button></div></form></dialog>
+  <dialog id="triageDialog"><form id="triageForm"><div class="dialog-head"><div><p class="eyebrow">ИИ-ТРИАЖ ВХОДЯЩИХ</p><h2>Предложение задачи</h2></div><button type="button" class="icon-button close-button" data-close="triageDialog">×</button></div><div id="triagePreview" class="triage-preview"></div><div class="dialog-actions"><button type="button" class="secondary-button" data-close="triageDialog">Отмена</button><button class="primary-button">Добавить в план</button></div></form></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

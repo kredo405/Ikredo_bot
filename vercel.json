@@ -1,11 +1,9 @@
 {
-  "version": 2,
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "outputDirectory": "local/public",
   "functions": {
-    "api/telegram.ts": {
-      "maxDuration": 30
-    },
-    "api/health.ts": {
-      "maxDuration": 10
+    "api/**/*.js": {
+      "maxDuration": 60
     }
   }
 }

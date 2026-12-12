@@ -29,6 +29,10 @@ export default async function handler(req, res) {
       return res.end(JSON.stringify({ ok: false, error: 'BOT_TOKEN is not configured.' }));
     }
     const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+    if (!expectedSecret && (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1')) {
+      res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: 'TELEGRAM_WEBHOOK_SECRET is required in production.' }));
+    }
     if (expectedSecret && req.headers['x-telegram-bot-api-secret-token'] !== expectedSecret) {
       res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ ok: false, error: 'Invalid webhook secret.' }));

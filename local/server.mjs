@@ -13,6 +13,7 @@ const PORT = Number(process.env.PORT || 4173);
 let activePort = PORT;
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const MINI_APP_URL = process.env.MINI_APP_URL || '';
+const ALLOWED_TELEGRAM_IDS = new Set((process.env.TELEGRAM_ALLOWED_USER_IDS || '').split(',').map(value => value.trim()).filter(value => /^\d+$/.test(value)));
 const MINI_APP_ENABLED = (() => { try { return new URL(MINI_APP_URL).protocol === 'https:'; } catch { return false; } })();
 let botOffset = 0;
 let reminderScanBusy = false;
@@ -47,7 +48,8 @@ function validateInitData(raw) {
   if (actualHash.length !== expectedHash.length || !timingSafeEqual(actualHash, expectedHash)) return null;
   try {
     const user = JSON.parse(params.get('user') || '{}');
-    if (!user.id) return null;
+    if (!/^\d+$/.test(String(user.id || ''))) return null;
+    if (ALLOWED_TELEGRAM_IDS.size && !ALLOWED_TELEGRAM_IDS.has(String(user.id))) return null;
     return { id: String(user.id), first_name: user.first_name || '', username: user.username || null };
   } catch { return null; }
 }
@@ -502,14 +504,22 @@ async function agentReply(user, chatId, messageText, profile) {
 
 async function botMessage(update) {
   const message = update.message;
-  if (!message?.from || !message.chat?.id) return;
+  if (!message?.from || !message.chat?.id || message.from.is_bot || !/^\d+$/.test(String(message.from.id || ''))) return;
+  // IKredo stores private personal data. Never process or echo it in a group chat.
+  if (message.chat.type !== 'private' || String(message.chat.id) !== String(message.from.id)) return;
   const user = { id: String(message.from.id), first_name: message.from.first_name || '', username: message.from.username || null };
+  if (ALLOWED_TELEGRAM_IDS.size && !ALLOWED_TELEGRAM_IDS.has(user.id)) {
+    await notifyUser(message.chat.id, `Доступ к IKredo не включён для этого аккаунта. Твой Telegram ID: ${user.id}. Попроси владельца добавить его в TELEGRAM_ALLOWED_USER_IDS.`);
+    return;
+  }
   const profile = await getProfile(user.id, user);
   const text = String(message.text || '').trim();
   if (message.photo?.length || message.document?.mime_type?.startsWith('image/')) { await handleReceipt(message, user, profile); return; }
   if (text.startsWith('/start')) {
     const markup = MINI_APP_ENABLED ? { keyboard: [[{ text: 'Открыть IKredo', web_app: { url: MINI_APP_URL } }]], resize_keyboard: true } : undefined;
     await notifyUser(message.chat.id, `Привет, ${user.first_name || 'Кредо'}! Я IKredo — твой персональный ИИ-агент. Просто пиши сюда мысли, планы, задачи и финансовые операции обычным языком. Я буду разбирать их и сохранять, а также помогу найти, изменить, перенести или завершить дело.${MINI_APP_ENABLED ? '\n\nMini App можно открыть кнопкой ниже.' : ''}\n\nПримеры:\n• Завтра в 10 позвонить маме\n• Покажи мои задачи на сегодня\n• Перенеси тренировку на субботу\n• Я закончил отчёт\n• Купил продукты за 28 BYN\n• Получил зарплату 1800 BYN\n• Запомни, что я лучше работаю утром\n\n/help — что я умею`, markup);
+  } else if (text === '/myid') {
+    await notifyUser(message.chat.id, `Твой Telegram ID: ${user.id}. Каждый аккаунт IKredo хранит свои задачи и финансы отдельно.`);
   } else if (text === '/today') {
     const tasks = await listRows('tasks', user.id, { all: false });
     const today = localDateKey(new Date(), profile.timezone);
@@ -547,7 +557,7 @@ async function botMessage(update) {
     const adapted = review && !review.response ? await adaptPlanForTomorrow(user.id, profile) : null;
     await notifyUser(message.chat.id, adapted ? `Записал. На завтра перенёс ${adapted.carried_count} незавершённых дел, в расписание поставил ${adapted.scheduled_count}.` : 'Записал в вечерний обзор. Учту это в планировании.');
   } else if (text === '/help') {
-    await notifyUser(message.chat.id, 'Просто пиши мне обычными сообщениями. Я веду задачи, заметки и личные факты, а также финансовый журнал. Можно присылать фото чеков, записывать доходы и расходы, смотреть сводки, задавать бюджеты и цели накоплений. Удаление задачи и аккаунта требует отдельного подтверждения.\n\nПримеры:\n«Завтра купить корм»\n«Какие задачи просрочены?»\n«Купил продукты за 28 BYN»\n«Получил зарплату 1800 BYN»\n«Сколько потратил за этот месяц?»\n«Бюджет на кафе 150 BYN в месяц»\n«Хочу накопить 3000 BYN на отпуск»\n«Стоит ли сейчас покупать новый телефон за 1200 BYN?»\n\nКоманды: /today, /plan, /add, /inbox, /reflect.');
+    await notifyUser(message.chat.id, 'Просто пиши мне обычными сообщениями. Задачи, заметки, личные факты и финансовые записи будут сохраняться отдельно для твоего Telegram-аккаунта. Можно присылать фото чеков, записывать доходы и расходы, смотреть сводки, задавать бюджеты и цели накоплений. Удаление задачи и аккаунта требует отдельного подтверждения.\n\nПримеры:\n«Завтра купить корм»\n«Какие задачи просрочены?»\n«Купил продукты за 28 BYN»\n«Получил зарплату 1800 BYN»\n«Сколько потратил за этот месяц?»\n«Бюджет на кафе 150 BYN в месяц»\n«Хочу накопить 3000 BYN на отпуск»\n«Стоит ли сейчас покупать новый телефон за 1200 BYN?»\n\nКоманды: /myid, /today, /plan, /add, /inbox, /reflect.');
   } else if (text && !text.startsWith('/')) {
     const pendingEvents = await listRows('events', user.id, { limit: 40 });
     const pendingAccountDelete = pendingEvents.find(event => event.type === 'pending_account_delete' && Date.now() - new Date(event.details?.requested_at || event.created_at).getTime() < 15 * 60_000);

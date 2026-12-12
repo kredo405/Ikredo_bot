@@ -6,6 +6,7 @@ const webhookPath = process.env.WEBHOOK_PATH || '/api/telegram';
 const secret = process.env.TELEGRAM_WEBHOOK_SECRET || '';
 
 if (!token) throw new Error('BOT_TOKEN отсутствует в .env.');
+if (!/^[A-Za-z0-9_-]{32,256}$/.test(secret)) throw new Error('Задай TELEGRAM_WEBHOOK_SECRET: случайная строка из 32–256 символов (буквы, цифры, _ или -), одинаковая в локальном .env и Vercel.');
 if (!/^https:\/\//i.test(baseUrl)) throw new Error('Передай публичный HTTPS URL Vercel: npm.cmd run set:webhook -- https://your-app.vercel.app');
 if (!webhookPath.startsWith('/')) throw new Error('WEBHOOK_PATH должен начинаться с /');
 

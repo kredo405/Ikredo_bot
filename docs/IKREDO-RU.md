@@ -18,14 +18,15 @@
 
 ## Публикация Mini App в Vercel
 
-Проект настроен так, чтобы Vercel раздавал `local/public` как статику, а `/api/*` обслуживал Node.js Function из `api/[...path].js`. Перед деплоем:
+Проект настроен так, чтобы Vercel раздавал `local/public` как статику, Mini App API и Telegram webhook `/api/telegram` обслуживает Node.js Function из `api/[...path].js`. Framework preset зафиксирован как `Other`, чтобы Vercel не пытался запускать Express builder.
 
 1. Выполни `npm.cmd exec --yes --package=vercel -- vercel login` и заверши вход в аккаунт Vercel.
-2. Добавь в Vercel Project → Settings → Environment Variables для Production: `BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`.
+2. Добавь в Vercel Project → Settings → Environment Variables для Production: `BOT_TOKEN`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `MINI_APP_URL` (сам Vercel URL), `WEBHOOK_PATH=/api/telegram`. Если задаёшь `TELEGRAM_WEBHOOK_SECRET`, укажи одинаковое значение в Vercel и локальном `.env`.
 3. Из папки проекта выполни `npm.cmd exec --yes --package=vercel -- vercel --prod`.
-4. Открой выданный Vercel URL и настрой его как Mini App URL у BotFather. HTTPS включён на Vercel автоматически.
+4. Установи Telegram webhook командой `npm.cmd run set:webhook -- https://твой-проект.vercel.app` (локальный `.env` должен содержать `BOT_TOKEN` и, если используется, `TELEGRAM_WEBHOOK_SECRET`).
+5. В BotFather настрой тот же Vercel URL как Main Mini App или кнопку меню. HTTPS включён на Vercel автоматически.
 
-Публичный URL работает только когда Telegram Mini App передаёт валидный `initData`. Локальный `?demo=1` намеренно запрещён на Vercel. Telegram-бот и планировщик напоминаний остаются отдельным сервисом; этот Vercel deployment обслуживает Mini App и его API.
+Обычные сообщения Telegram поступают на webhook `/api/telegram`. Mini App API доступен только при валидном Telegram `initData`; локальный `?demo=1` намеренно запрещён на Vercel. Для автоматических напоминаний и ежедневных обзоров нужен отдельный cron/worker; они не запускаются автоматически в Vercel-функциях.
 
 Без Supabase данные сохраняются локально в `local/.local-data.json`; без ключа OpenRouter агент не классифицирует сообщения, а сохраняет их во входящие. При занятых портах сервер автоматически выбирает следующий доступный.
 
@@ -37,7 +38,7 @@ Supabase service/secret key и OpenRouter API key используются то�
 
 ## Архитектура
 
-- `local/server.mjs` — Telegram long polling, исполнение действий агента, HTTP API Mini App, планировщик.
+- `local/server.mjs` — Telegram long polling для локальной разработки, обработчик сообщений агента, HTTP API Mini App, планировщик.
 - `local/ai.mjs` — OpenAI-compatible запросы к OpenRouter, классификация намерений и AI-функции.
 - `local/store.mjs` — Supabase REST API и локальный JSON fallback.
 - `local/planner.mjs` — планирование, риски, повторения и подбор задач.

@@ -6,7 +6,7 @@ The active IKredo product is a Telegram chat agent implemented by a local Node.j
 server in `local/`. It classifies normal messages with OpenRouter and performs
 task, inbox, memory, and preference operations through `local/store.mjs`. The Mini
 App remains an optional secondary interface; Vercel serves `local/public/` and
-the `/api/*` functions in root `api/`. Start locally with
+the `/api/*` functions in root `api/`, including the Telegram webhook. Start locally with
 `npm.cmd run dev:local` in PowerShell; copy `.env.example` to `.env`. Supabase
 service/secret and OpenRouter API keys must stay server-side. Telegram Mini App
 requests are authorized by validating `initData`. Product scope and setup are in

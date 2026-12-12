@@ -422,6 +422,10 @@ async function botMessage(update) {
   }
 }
 
+export async function processTelegramUpdate(update) {
+  return botMessage(update);
+}
+
 async function startBot() {
   if (!BOT_TOKEN) return;
   try {

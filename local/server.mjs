@@ -211,6 +211,18 @@ async function notifyUser(chatId, text, markup) {
   if (!data.ok) throw new Error(data.description || 'Telegram sendMessage failed.');
 }
 
+async function setMiniAppMenuButton(chatId) {
+  if (!BOT_TOKEN || !MINI_APP_ENABLED) return;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/setChatMenuButton`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, menu_button: { type: 'web_app', text: 'IKredo', web_app: { url: MINI_APP_URL } } }),
+    });
+    const result = await response.json();
+    if (!result.ok) console.warn('Telegram menu button was not configured:', result.description || 'unknown error');
+  } catch (error) { console.warn('Telegram menu button was not configured:', error.message); }
+}
+
 const FINANCE_HINT = /(купил|купила|купили|потратил|потратила|оплатил|оплатила|чек|зарплат|получил|получила|доход|расход|бюджет|накоп|эконом|финанс|подписк|покупк|перев[её]л|выручк|стоит ли купить|сколько потратил|сколько заработал|сколько денег|мои траты|мои расходы|мои доходы|мои цели|цель накоплений|кофе за|обед за|магазин за|потрачено|валюта по умолчанию)|\d[\d\s,.]*\s?(byn|бел\.руб|руб\.?|usd|eur|\$|€)/i;
 
 function money(value, currency) { return `${Number(value || 0).toFixed(2)} ${currency || 'BYN'}`; }
@@ -529,7 +541,11 @@ async function botMessage(update) {
   const text = String(message.text || '').trim();
   if (message.photo?.length || message.document?.mime_type?.startsWith('image/')) { await handleReceipt(message, user, profile); return; }
   if (text.startsWith('/start')) {
-    const markup = MINI_APP_ENABLED ? { keyboard: [[{ text: 'Открыть IKredo', web_app: { url: MINI_APP_URL } }]], resize_keyboard: true } : undefined;
+    if (MINI_APP_ENABLED) {
+      await setMiniAppMenuButton(message.chat.id);
+      await notifyUser(message.chat.id, 'Обновил запуск Mini App. Открывай её кнопкой меню рядом с полем ввода или кнопкой под приветствием.', { remove_keyboard: true });
+    }
+    const markup = MINI_APP_ENABLED ? { inline_keyboard: [[{ text: 'Открыть IKredo', web_app: { url: MINI_APP_URL } }]] } : undefined;
     await notifyUser(message.chat.id, `Привет, ${user.first_name || 'Кредо'}! Я IKredo — твой персональный ИИ-агент. Просто пиши сюда мысли, планы, задачи и финансовые операции обычным языком. Я буду разбирать их и сохранять, а также помогу найти, изменить, перенести или завершить дело.${MINI_APP_ENABLED ? '\n\nMini App можно открыть кнопкой ниже.' : ''}\n\nПримеры:\n• Завтра в 10 позвонить маме\n• Покажи мои задачи на сегодня\n• Перенеси тренировку на субботу\n• Я закончил отчёт\n• Купил продукты за 28 BYN\n• Получил зарплату 1800 BYN\n• Запомни, что я лучше работаю утром\n\n/help — что я умею`, markup);
   } else if (text === '/myid') {
     await notifyUser(message.chat.id, `Твой Telegram ID: ${user.id}. Каждый аккаунт IKredo хранит свои задачи и финансы отдельно.`);

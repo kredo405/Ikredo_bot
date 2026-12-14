@@ -41,7 +41,7 @@ async function reload() {
     $('syncLabel').textContent = state.mode === 'supabase' ? 'Supabase' : 'Локально';
     $('connectionStatus').textContent = state.mode === 'supabase' ? 'Данные в Supabase' : 'Локальные данные сохранены на этом компьютере';
     renderAll();
-  } catch (error) { $('syncLabel').textContent = 'Нет связи'; $('connectionStatus').textContent = 'Нет соединения'; showToast(error.message); }
+  } catch (error) { $('syncLabel').textContent = 'Нет связи'; $('connectionStatus').textContent = error.message || 'Не удалось подключиться к IKredo.'; showToast(error.message || 'Не удалось подключиться к IKredo.'); }
 }
 function renderAll() { renderCheckin(); renderPlanner(); renderTasks(); renderInsights(); renderInbox(); renderPrivacy(); fillSettings(); $('navTaskCount').textContent = state.tasks.filter(x => x.status === 'open').length; $('navInboxCount').textContent = state.inbox.length; }
 

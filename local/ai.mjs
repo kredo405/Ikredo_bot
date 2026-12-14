@@ -65,14 +65,32 @@ export function simpleTip(title, notes = '') {
   return `Сформулируй самый маленький шаг для «${title}» и удели ему 10 минут без отвлечений.`;
 }
 
-export async function planTask({ title, notes = '', estimated_minutes = 30, energy_level = 3, hint_style = 'concise' }) {
+function isClearlyAtomic(title) {
+  const text = String(title || '').toLocaleLowerCase('ru').replace(/ё/g, 'е');
+  const oneAction = /\b(забрать|получить|купить|оплатить|позвонить|написать|отправить|отнести|заказать|проверить|записаться|встретить|встретиться|ответить|загрузить|заправить|забронировать|сдать|забрать|принять|включить|выключить|заехать|зайти|открыть|закрыть|помыть|приготовить|поставить|отменить|подтвердить)\b/u.test(text);
+  const complex = /\b(подготовить|разработать|организовать|запустить|освоить|научиться|обучиться|переехать|сделать ремонт|построить|похудеть|разобраться|продумать|спланировать|создать проект|в несколько этапов)\b/u.test(text);
+  const sequence = /\b(сначала|затем|после этого|потом|и (позвонить|написать|отправить|сходить|купить|забрать|заказать|оплатить|подготовить|проверить))\b/u.test(text);
+  return oneAction && !complex && !sequence && text.split(/\s+/).length <= 14;
+}
+
+export async function planTask({ title, notes = '', estimated_minutes = 30, energy_level = 3, hint_style = 'concise', forceBreakdown = false }) {
   const text = await complete(
-    'Ты практичный личный помощник IKredo. Разбей дело на 3-6 выполнимых шагов. Верни JSON: {"first_step":"...","steps":[{"title":"...","minutes":15}],"success_criteria":["..."],"estimate_minutes":30,"energy_required":1,"project":"..."}. Пиши по-русски кратко. Учитывай стиль: concise — лаконично, supportive — мягко поддерживай, direct — прямо и без лишних слов. Суммарная длительность шагов должна быть близка к оценке; не выдумывай контекст.',
+    `Ты практичный личный помощник IKredo. Реши, является ли задача одним конкретным действием или многошаговым результатом. Простое поручение, которое обычно выполняется одним действием (например, забрать заказ, позвонить, оплатить счёт), помечай is_atomic=true и возвращай steps=[] — никогда не дроби его на искусственные подзадачи. Если цель требует нескольких разных действий (например, подготовить презентацию, организовать поездку, начать проект), помечай is_atomic=false и разбей на 2-6 реальных выполнимых шагов. ${forceBreakdown ? 'Пользователь явно запросил подробную разбивку: создай минимум 2 полезных шага.' : ''} Верни JSON: {"is_atomic":true,"first_step":"краткая подсказка или пустая строка","steps":[{"title":"...","minutes":15}],"success_criteria":["..."],"estimate_minutes":30,"energy_required":1,"project":"..."}. Пиши по-русски кратко. Учитывай стиль: concise — лаконично, supportive — мягко поддерживай, direct — прямо и без лишних слов. Суммарная длительность шагов близка к оценке; не выдумывай контекст.`,
     JSON.stringify({ title, notes, estimate_minutes: estimated_minutes, energy: energy_level, hint_style }), { json: true, maxTokens: 650 });
   const parsed = parseJson(text);
-  if (parsed?.steps?.length) {
+  const parsedSteps = Array.isArray(parsed?.steps) ? parsed.steps.filter(step => String(step?.title || '').trim()) : [];
+  const modelCallsItAtomic = parsed?.is_atomic === true || (!forceBreakdown && isClearlyAtomic(title)) || parsedSteps.length < 2;
+  if (parsed && !forceBreakdown && modelCallsItAtomic) {
+    return {
+      first_step: String(parsed.first_step || '').slice(0, 400), steps: [], success_criteria: [],
+      estimate_minutes: Math.min(1440, Math.max(5, Number(parsed.estimate_minutes) || Number(estimated_minutes) || 15)),
+      energy_required: Math.min(5, Math.max(1, Number(parsed.energy_required) || energy_level)),
+      project: String(parsed.project || '').slice(0, 80), ai_generated: true, is_atomic: true,
+    };
+  }
+  if (parsed && (forceBreakdown || !modelCallsItAtomic) && parsedSteps.length >= 2) {
     const estimate = Math.min(1440, Math.max(5, Number(parsed.estimate_minutes) || estimated_minutes));
-    const raw = parsed.steps.slice(0, Math.min(8, Math.max(1, Math.floor(estimate / 5))));
+    const raw = parsedSteps.slice(0, Math.min(8, Math.max(2, Math.floor(estimate / 5))));
     const rawTotal = raw.reduce((sum, step) => sum + Math.max(1, Number(step.minutes) || 15), 0);
     const normalized = raw.map(step => Math.max(1, Math.round(Math.max(1, Number(step.minutes) || 15) * estimate / rawTotal)));
     let difference = estimate - normalized.reduce((sum, minutes) => sum + minutes, 0);
@@ -88,16 +106,17 @@ export async function planTask({ title, notes = '', estimated_minutes = 30, ener
       steps: raw.map((step, index) => ({ id: `${Date.now()}-${index}`, title: String(step.title || '').slice(0, 240), minutes: normalized[index], done: false, scheduled_at: null })),
       success_criteria: (parsed.success_criteria || []).slice(0, 8).map(item => String(item).slice(0, 240)),
       estimate_minutes: estimate,
-      energy_required: Math.min(5, Math.max(1, Number(parsed.energy_required) || energy_level)), project: String(parsed.project || '').slice(0, 80), ai_generated: true,
+      energy_required: Math.min(5, Math.max(1, Number(parsed.energy_required) || energy_level)), project: String(parsed.project || '').slice(0, 80), ai_generated: true, is_atomic: false,
     };
   }
   const estimate = Math.min(1440, Math.max(10, Number(estimated_minutes) || 30));
+  if (!forceBreakdown && isClearlyAtomic(title)) return { first_step: '', steps: [], success_criteria: [], estimate_minutes: Math.min(estimate, 30), energy_required: Math.min(energy_level || 3, 3), project: '', ai_generated: false, is_atomic: true };
   const first = notes.trim() ? `Открой заметки и выпиши, что уже известно: ${notes.trim().slice(0, 80)}` : `Открой всё необходимое для «${title}» и запиши ожидаемый результат.`;
   let stepTimes;
   if (estimate < 15) stepTimes = [estimate];
   else { let one = Math.max(5, Math.round(estimate * .25)); let two = Math.max(5, Math.round(estimate * .5)); let three = estimate - one - two; if (three < 5) { one = 5; two = estimate - 10; three = 5; } stepTimes = [one, two, three]; }
   const titles = [first, 'Выполни основную часть, убрав лишние отвлечения.', 'Проверь результат и зафиксируй следующий шаг.'];
-  return { first_step: first, steps: stepTimes.map((minutes, index) => ({ id: `${Date.now()}-${index}`, title: titles[index], minutes, done: false, scheduled_at: null })), success_criteria: [`Готов результат по задаче «${title}».`, 'Проверены важные детали.'], estimate_minutes: estimate, energy_required: energy_level || 3, project: '', ai_generated: false };
+  return { first_step: first, steps: stepTimes.map((minutes, index) => ({ id: `${Date.now()}-${index}`, title: titles[index], minutes, done: false, scheduled_at: null })), success_criteria: [`Готов результат по задаче «${title}».`, 'Проверены важные детали.'], estimate_minutes: estimate, energy_required: energy_level || 3, project: '', ai_generated: false, is_atomic: false };
 }
 
 export async function stuckHelp(task, preference = '') {

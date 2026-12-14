@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getProfile, updateProfile, listRows, listProfiles, insertRow, updateRow, deleteRow, findRow, userData, deleteUser, hasReview, addEvent, isSupabase } from './store.mjs';
-import { AI_CONFIGURED, understandMessage, understandFinanceMessage, extractReceiptImage, financeAdvice, planTask, simpleTip, stuckHelp, triageNote, naturalSearchTerms, dailyReview } from './ai.mjs';
+import { AI_CONFIGURED, understandMessage, understandDayAvailability, understandFinanceMessage, extractReceiptImage, financeAdvice, planTask, simpleTip, stuckHelp, triageNote, naturalSearchTerms, dailyReview } from './ai.mjs';
 import { dailyPlan, localDateKey, localDateTimeToUtc, parseRecurrence, nextOccurrence, riskForTask, scheduleUnplanned, chooseTask, zonedParts, addLocalDays } from './planner.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -171,19 +171,39 @@ function atReviewTime(now, time, profile) {
 
 async function makeReview(profile, tasks, kind) {
   const today = localDateKey(new Date(), profile.timezone);
-  const todayTasks = tasks.filter(task => task.status === 'open' && task.scheduled_at && localDateKey(new Date(task.scheduled_at), profile.timezone) === today);
+  const todayTasks = tasks.filter(task => task.status === 'open' && (!task.scheduled_at || localDateKey(new Date(task.scheduled_at), profile.timezone) === today));
   const plan = dailyPlan(tasks, profile, today);
   if (kind === 'morning') {
-    const ai = await dailyReview(kind, { tasks: todayTasks.filter(task => !task.is_private).map(task => ({ title: task.title, at: task.scheduled_at, minutes: task.estimated_minutes, priority: task.priority })), energy: profile.energy_level, mood: profile.mood_level, overload: plan.warning, capacity_minutes: plan.capacity_minutes, planned_minutes: plan.planned_minutes }, profile.hint_style);
-    if (ai) return ai;
-    const list = todayTasks.slice(0, 8).map(task => `• ${task.is_private ? 'Закрытая задача' : task.title} — ${new Date(task.scheduled_at).toLocaleTimeString('ru-RU', { timeZone: profile.timezone, hour: '2-digit', minute: '2-digit' })}`).join('\n');
-    return `Доброе утро! Вот твой план на сегодня:\n${list || 'Пока нет задач в календаре.'}\n\n${plan.warning || 'План выглядит выполнимым.'}\nЧто самое важное сегодня? Открой IKredo и выбери фокус.`;
+    const list = todayTasks.slice(0, 10).map(task => `• ${task.is_private ? '🔒 Закрытая задача' : task.title}${task.scheduled_at ? ` · ${new Date(task.scheduled_at).toLocaleTimeString('ru-RU', { timeZone: profile.timezone, hour: '2-digit', minute: '2-digit' })}` : ' · без времени'}${task.estimated_minutes ? ` · ${task.estimated_minutes} мин` : ''}`).join('\n');
+    if (!todayTasks.length) return 'Доброе утро! На сегодня задач пока нет. Можешь в любой момент написать мне, что добавить или что планируешь сделать.';
+    const nearest = todayTasks.filter(task => task.scheduled_at).sort((a,b) => new Date(a.scheduled_at)-new Date(b.scheduled_at))[0] || todayTasks[0];
+    const next = nearest.is_private ? '' : `\n\nПервый простой шаг: ${nearest.ai_tip || simpleTip(nearest.title, nearest.notes)}`;
+    return `Доброе утро! Вот что есть на сегодня:\n${list}\n\nВсего примерно ${todayTasks.reduce((sum, task) => sum + Number(task.estimated_minutes || 0), 0)} минут.${plan.warning ? `\n${plan.warning}` : ''}${next}\n\nБудет время выполнить? Ответь обычным сообщением, например: «успею забрать заказ, а отчёт перенеси на завтра» — я обновлю план.`;
   }
   const done = tasks.filter(task => task.status === 'done' && task.completed_at && localDateKey(new Date(task.completed_at), profile.timezone) === today).length;
   const pending = tasks.filter(task => task.status === 'open' && task.scheduled_at && localDateKey(new Date(task.scheduled_at), profile.timezone) === today);
   const ai = await dailyReview(kind, { completed: done, remaining: pending.filter(task => !task.is_private).map(task => ({ title: task.title, minutes: task.estimated_minutes, priority: task.priority })), energy: profile.energy_level, mood: profile.mood_level, overload: plan.warning }, profile.hint_style);
   if (ai) return ai;
   return `Вечерний обзор IKredo\nСегодня завершено: ${done}. Осталось в плане: ${pending.length}.\n\nЧто получилось хорошо? Что перенести на завтра? Можно ответить сюда или отметить задачи в Mini App.`;
+}
+
+export async function runDailyPromptScheduler() {
+  if (!BOT_TOKEN) return { sent: 0, skipped: 'bot_token_missing' };
+  const profiles = await listProfiles(); let sent = 0;
+  const now = new Date();
+  for (const profile of profiles) {
+    if (!profile.reminders_enabled) continue;
+    const userId = String(profile.telegram_id); const dayKey = localDateKey(now, profile.timezone || 'Europe/Minsk');
+    if (await hasReview(userId, dayKey, 'morning')) continue;
+    if (isQuietNow(profile, now)) continue;
+    const tasks = await listRows('tasks', userId, { all: false, limit: 1000 });
+    const content = await makeReview(profile, tasks, 'morning');
+    const review = await insertRow('reviews', { telegram_id: userId, day_key: dayKey, kind: 'morning', content, response: '' });
+    await notifyUser(userId, content);
+    await addEvent(userId, null, 'review_sent', { review_id: review.id, kind: 'morning', day_key: dayKey, source: 'daily_plan_checkin' });
+    sent++;
+  }
+  return { sent };
 }
 
 async function adaptPlanForTomorrow(userId, profile) {
@@ -527,6 +547,53 @@ async function agentReply(user, chatId, messageText, profile) {
   return answer;
 }
 
+async function applyDayAvailability(user, profile, review, messageText) {
+  const today = localDateKey(new Date(), profile.timezone || 'Europe/Minsk');
+  const tasks = await listRows('tasks', user.id, { all: false, limit: 1000 });
+  const todayTasks = tasks.filter(task => !task.scheduled_at || localDateKey(new Date(task.scheduled_at), profile.timezone) === today);
+  const lower = messageText.toLocaleLowerCase('ru');
+  const related = /смогу|успею|не успе|сделаю|выполню|нет времени|сегодня|планы|задач|перенес|отлож|готово|свобод/i.test(lower) || todayTasks.some(task => !task.is_private && task.title.toLocaleLowerCase('ru').split(/\s+/).some(word => word.length > 4 && lower.includes(word)));
+  if (!related || FINANCE_HINT.test(messageText)) return null;
+  let parsed = await understandDayAvailability(messageText, { today, timezone: profile.timezone, tasks: todayTasks.map(task => ({ id: task.id, title: task.is_private ? 'Закрытая задача' : task.title, scheduled_at: task.scheduled_at, estimated_minutes: task.estimated_minutes })) });
+  if (!parsed) {
+    const allYes = /успею всё|смогу всё|всё сделаю|все задачи сделаю/i.test(lower);
+    const allNo = /не успею (?:ничего|ничего из|всё|все)|не смогу (?:ничего|всё|все)/i.test(lower);
+    const decisions = todayTasks.flatMap(task => {
+      const words = task.is_private ? [] : task.title.toLocaleLowerCase('ru').split(/\s+/).filter(word => word.length > 4);
+      const matched = words.find(word => lower.includes(word));
+      if (!allYes && !allNo && !matched) return [];
+      const position = matched ? lower.indexOf(matched) : 0;
+      const nearby = lower.slice(Math.max(0, position - 35), Math.min(lower.length, position + (matched?.length || 0) + 60));
+      const decision = allNo || /не смогу|не успею|не получится|не могу|не буду/.test(nearby) ? 'cannot_do' : /готово|уже сделал|выполнил|завершил/.test(nearby) ? 'done' : 'can_do';
+      return [{ task_id: task.id, decision, scheduled_at: null, reason: 'Ответ на утренний план' }];
+    });
+    parsed = { decisions, reply: '' };
+  }
+  if (!parsed.decisions.length) return parsed.reply ? `Не совсем понял, какие дела ты имеешь в виду. Можешь назвать задачу из списка или написать «успею всё» / «не успею …»?` : null;
+  const changed = [];
+  for (const decision of parsed.decisions) {
+    const task = todayTasks.find(item => item.id === decision.task_id); if (!task) continue;
+    if (decision.decision === 'can_do') {
+      await addEvent(user.id, task.id, 'availability_confirmed', { day_key: today, response: messageText.slice(0, 500) });
+      changed.push(`✓ ${task.is_private ? 'Закрытая задача' : task.title} — оставил в плане`);
+    } else if (decision.decision === 'done') {
+      await updateRow('tasks', user.id, task.id, { status: 'done', completed_at: new Date().toISOString(), reminder_sent_at: new Date().toISOString() });
+      await addEvent(user.id, task.id, 'completed', { source: 'daily_plan_reply', day_key: today });
+      changed.push(`✓ ${task.is_private ? 'Закрытая задача' : task.title} — отметил выполненным`);
+    } else {
+      const scheduledAt = decision.decision === 'reschedule' ? decision.scheduled_at : null;
+      await updateRow('tasks', user.id, task.id, { scheduled_at: scheduledAt, reminder_sent_at: null, postponed_count: Number(task.postponed_count || 0) + 1, steps: (task.steps || []).map(step => ({ ...step, scheduled_at: null })) });
+      await addEvent(user.id, task.id, 'postponed', { from: task.scheduled_at, to: scheduledAt, reason: decision.reason || 'Пользователь не успевает выполнить задачу сегодня.', source: 'daily_plan_reply' });
+      changed.push(`↪ ${task.is_private ? 'Закрытая задача' : task.title}${scheduledAt ? ` — перенёс на ${new Date(scheduledAt).toLocaleString('ru-RU', { timeZone: profile.timezone })}` : ' — снял с плана на сегодня'}`);
+    }
+  }
+  if (!changed.length) return null;
+  const reply = `Понял, обновил план:\n${changed.join('\n')}${changed.some(line => line.includes('снял с плана')) ? '\n\nЕсли знаешь, когда вернуться к этим делам, просто напиши новый день или время.' : ''}`;
+  await updateRow('reviews', user.id, review.id, { response: messageText.slice(0, 2000) });
+  await addEvent(user.id, null, 'daily_plan_response', { day_key: today, response: messageText.slice(0, 1000), decisions: parsed.decisions.map(({ task_id, decision }) => ({ task_id, decision })) });
+  return reply;
+}
+
 async function botMessage(update) {
   const message = update.message;
   if (!message?.from || !message.chat?.id || message.from.is_bot || !/^\d+$/.test(String(message.from.id || ''))) return;
@@ -605,8 +672,12 @@ async function botMessage(update) {
     } else {
       const today = localDateKey(new Date(), profile.timezone);
       const reviews = await listRows('reviews', user.id, { limit: 50 });
+      const pendingMorningReview = reviews.find(row => row.day_key === today && row.kind === 'morning' && !row.response);
       const pendingReview = reviews.find(row => row.day_key === today && row.kind === 'evening' && !row.response);
-      if (pendingReview && /^(итог|отчёт|рефлексия)[: ]/i.test(text)) {
+      const availabilityReply = pendingMorningReview ? await applyDayAvailability(user, profile, pendingMorningReview, text) : null;
+      if (availabilityReply) {
+        await notifyUser(message.chat.id, availabilityReply);
+      } else if (pendingReview && /^(итог|отчёт|рефлексия)[: ]/i.test(text)) {
         await updateRow('reviews', user.id, pendingReview.id, { response: text.slice(0, 2000) });
         const adapted = await adaptPlanForTomorrow(user.id, profile);
         await addEvent(user.id, null, 'reflection', { response: text.slice(0, 2000), day_key: today });
@@ -689,6 +760,43 @@ export async function apiHandler(req, res, url, user) {
   const profile = await getProfile(id, user);
   const route = url.pathname;
   if (req.method === 'GET' && route === '/api/bootstrap') return sendJson(res, 200, await buildBootstrap(user));
+  if (req.method === 'GET' && route === '/api/finance') {
+    const period = ['week', 'year', 'all'].includes(url.searchParams.get('period')) ? url.searchParams.get('period') : 'month';
+    const snapshot = await financialSnapshot(id, profile, period);
+    return sendJson(res, 200, { currency: snapshot.currency, income: snapshot.income, expenses: snapshot.expenses, expensesByCategory: snapshot.expensesByCategory, selected: snapshot.selected.slice(0, 100), transactions: snapshot.transactions, budgets: snapshot.budgets, goals: snapshot.goals, today: snapshot.today });
+  }
+  if (req.method === 'POST' && route === '/api/finance/transactions') {
+    const input = await requestJson(req); const amount = Number(input.amount); const type = input.type;
+    const currency = String(input.currency || profile.financial_currency || 'BYN').toUpperCase();
+    if (!['income', 'expense'].includes(type)) return sendJson(res, 400, { error: 'Выбери доход или расход.' });
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e9) return sendJson(res, 400, { error: 'Укажи корректную сумму.' });
+    if (!/^[A-Z]{3}$/.test(currency)) return sendJson(res, 400, { error: 'Проверь код валюты.' });
+    let occurredAt = new Date().toISOString();
+    if (input.occurred_at) {
+      const rawDate = String(input.occurred_at);
+      const local = rawDate.match(/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?$/);
+      const parsed = local ? localDateTimeToUtc(local[1], local[2] || '12:00', profile.timezone).toISOString() : new Date(rawDate).toISOString();
+      if (Number.isNaN(Date.parse(parsed))) return sendJson(res, 400, { error: 'Проверь дату операции.' });
+      occurredAt = parsed;
+    }
+    const row = await insertRow('financial_transactions', { telegram_id: id, type, amount: Number(amount.toFixed(2)), currency, category: String(input.category || 'other').trim().slice(0, 40) || 'other', description: String(input.description || '').trim().slice(0, 500), occurred_at: occurredAt, source: 'mini_app' });
+    await addEvent(id, null, 'finance_transaction_recorded', { transaction_id: row.id, type, amount: row.amount, currency, category: row.category, source: 'mini_app' });
+    return sendJson(res, 201, { transaction: row });
+  }
+  if (req.method === 'POST' && route === '/api/finance/budgets') {
+    const input = await requestJson(req); const category = String(input.category || '').trim().slice(0, 40); const amount = Number(input.amount); const currency = String(input.currency || profile.financial_currency || 'BYN').toUpperCase();
+    if (!category || !Number.isFinite(amount) || amount <= 0 || amount > 1e9 || !/^[A-Z]{3}$/.test(currency)) return sendJson(res, 400, { error: 'Укажи категорию, сумму и корректную валюту.' });
+    const rows = await listRows('financial_budgets', id, { limit: 200 });
+    const existing = rows.find(row => row.active !== false && row.category.toLowerCase() === category.toLowerCase() && row.currency === currency);
+    const budget = existing ? await updateRow('financial_budgets', id, existing.id, { amount, period: 'month', active: true }) : await insertRow('financial_budgets', { telegram_id: id, category, amount, currency, period: 'month', active: true });
+    return sendJson(res, 200, { budget });
+  }
+  if (req.method === 'POST' && route === '/api/finance/goals') {
+    const input = await requestJson(req); const name = String(input.name || '').trim().slice(0, 120); const target = Number(input.target_amount); const currency = String(input.currency || profile.financial_currency || 'BYN').toUpperCase();
+    if (!name || !Number.isFinite(target) || target <= 0 || target > 1e9 || !/^[A-Z]{3}$/.test(currency)) return sendJson(res, 400, { error: 'Укажи название цели, сумму и корректную валюту.' });
+    const goal = await insertRow('financial_goals', { telegram_id: id, name, target_amount: target, current_amount: 0, currency, status: 'active' });
+    return sendJson(res, 201, { goal });
+  }
   if (req.method === 'GET' && route === '/api/tasks') {
     const tasks = await listRows('tasks', id, { all: url.searchParams.get('all') !== '0', limit: 1000 });
     return sendJson(res, 200, { tasks: await withRisk(tasks, profile) });

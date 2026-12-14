@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f6f1">
   <meta name="description" content="IKredo — личный помощник по задачам, планированию и фокусу">
   <title>IKredo — личный помощник</title>
-  <link rel="stylesheet" href="/styles.css?v=ikredo-light-20261214">
+  <link rel="stylesheet" href="/styles.css?v=ikredo-finance-20261215">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -27,36 +27,15 @@
         <button class="tab active" data-view="plan">План <span class="tab-count" id="navTaskCount">0</span></button>
         <button class="tab" data-view="inbox">Входящие <span class="tab-count" id="navInboxCount">0</span></button>
         <button class="tab" data-view="archive">Архив</button>
+        <button class="tab" data-view="finance">Финансы</button>
         <button class="tab" data-view="settings">Настройки</button>
       </nav>
 
       <section class="view active" id="view-plan">
-        <div class="energy-checkin panel">
-          <div class="checkin-copy"><span class="micro-label">КАКОЙ СЕГОДНЯ ЗАПАС ЭНЕРГИИ?</span><p>Подстрою рекомендации под твоё состояние.</p></div>
-          <div class="energy-picks" id="energyPicks" aria-label="Уровень энергии">
-            <button data-energy="1" title="Очень мало">1</button><button data-energy="2" title="Ниже обычного">2</button><button data-energy="3" title="Обычно">3</button><button data-energy="4" title="Хорошо">4</button><button data-energy="5" title="Много">5</button>
-          </div>
-          <div class="mood-row"><span>Настроение</span><input id="moodInput" type="range" min="1" max="5" value="3" aria-label="Настроение"><span id="moodLabel">Нормально</span></div>
-        </div>
-
         <section class="focus-card" id="focusCard" hidden>
           <div class="focus-top"><span class="focus-label"><span class="live-dot"></span> СЛЕДУЮЩИЙ ФОКУС</span><span class="focus-time" id="focusTime"></span></div>
           <h2 id="focusTitle"></h2><p id="focusTip"></p>
           <div class="focus-actions"><button class="small-button light" id="focusStart">Начать фокус · <span id="focusDuration">25</span> мин</button><button class="small-button quiet" id="reviewMorning">Обзор дня</button></div>
-        </section>
-
-        <section class="quick-start panel">
-          <div class="section-heading compact"><div><h2>Есть свободное время?</h2><p>Подберу подходящую задачу с учётом энергии.</p></div><span class="heading-mark">✦</span></div>
-          <div class="quick-buttons"><button data-minutes="5">5 минут</button><button data-minutes="15">15 минут</button><button data-minutes="30">30 минут</button><button data-minutes="60">1 час</button></div>
-          <div class="suggestion-box" id="suggestionBox" hidden></div>
-        </section>
-
-        <section class="planner panel">
-          <div class="section-heading"><div><p class="micro-label">УМНОЕ РАСПИСАНИЕ</p><h2>Свободные окна</h2></div><button class="icon-button small" id="autoPlanButton" title="Разложить задачи по окнам">✦</button></div>
-          <div id="loadWarning" class="load-warning" hidden></div>
-          <div class="week-strip" id="weekStrip"></div>
-          <div class="window-list" id="windowList"></div>
-          <p class="buffer-note">В план заложен буфер <span id="bufferSummary">15</span> мин между разными делами.</p>
         </section>
 
         <section class="task-section">
@@ -85,6 +64,17 @@
         <div class="section-heading page-heading"><div><p class="micro-label">ПАМЯТЬ IKREDO</p><h2>Архив решений</h2><p>Ищи по задаче, заметкам, проекту или тому, чем всё закончилось.</p></div></div>
         <form class="search-form" id="searchForm"><span>⌕</span><input id="searchInput" type="search" placeholder="Например: что я решил по ремонту?" autocomplete="off"><button aria-label="Искать">Искать</button></form>
         <div class="archive-results" id="archiveResults"><div class="archive-hint">Завершённые задачи и заметки появятся здесь. Введи запрос обычными словами.</div></div>
+      </section>
+
+      <section class="view" id="view-finance">
+        <div class="section-heading page-heading"><div><p class="micro-label">МОИ ДЕНЬГИ</p><h2>Финансы</h2><p>Доходы, расходы и цели — в одном месте.</p></div></div>
+        <div class="finance-period"><label for="financePeriod">Период</label><select id="financePeriod"><option value="month">Этот месяц</option><option value="week">7 дней</option><option value="year">Этот год</option><option value="all">Всё время</option></select><label for="financeCurrency">Валюта</label><select id="financeCurrency"><option>BYN</option><option>RUB</option><option>USD</option><option>EUR</option></select></div>
+        <div class="finance-summary" id="financeSummary"></div>
+        <form class="finance-form panel" id="financeTransactionForm"><div class="section-heading compact"><div><h2>Новая операция</h2><p>Запиши покупку или доход.</p></div><span class="heading-mark">↗</span></div><div class="finance-form-grid"><label>Тип<select name="type"><option value="expense">Расход</option><option value="income">Доход</option></select></label><label>Сумма<input name="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required></label><label>Категория<input name="category" maxlength="40" placeholder="Продукты, транспорт…"></label><label>Дата<input name="occurred_at" type="date"></label></div><label>Описание<input name="description" maxlength="500" placeholder="Например: продукты на неделю"></label><button class="primary-button">Сохранить операцию <span>→</span></button></form>
+        <section class="finance-section panel"><div class="section-heading compact"><div><h2>Расходы по категориям</h2><p>За выбранный период</p></div></div><div id="financeCategories" class="finance-categories"></div></section>
+        <section class="finance-section panel"><div class="section-heading compact"><div><h2>Последние операции</h2><p>Недавние доходы и расходы</p></div></div><div id="financeTransactions" class="finance-transactions"></div></section>
+        <section class="finance-section panel"><div class="section-heading compact"><div><h2>Месячный лимит</h2><p>Задай ориентир для категории.</p></div></div><form id="financeBudgetForm" class="finance-inline-form"><input name="category" placeholder="Категория" maxlength="40" required><input name="amount" type="number" min="0.01" step="0.01" placeholder="Сумма" required><button class="secondary-button">Сохранить лимит</button></form><div id="financeBudgets" class="finance-list"></div></section>
+        <section class="finance-section panel"><div class="section-heading compact"><div><h2>Цели накоплений</h2><p>Отслеживай движение к важной покупке.</p></div></div><form id="financeGoalForm" class="finance-inline-form"><input name="name" placeholder="На что копим?" maxlength="120" required><input name="target_amount" type="number" min="0.01" step="0.01" placeholder="Сумма цели" required><button class="secondary-button">Добавить цель</button></form><div id="financeGoals" class="finance-list"></div></section>
       </section>
 
       <section class="view" id="view-settings">

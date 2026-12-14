@@ -1,4 +1,4 @@
-import { apiHandler, identify, processTelegramUpdate } from '../local/server.mjs';
+import { apiHandler, identify, processTelegramUpdate, runDailyPromptScheduler } from '../local/server.mjs';
 
 async function readJsonBody(req) {
   if (Buffer.isBuffer(req.body)) return JSON.parse(req.body.toString('utf8'));
@@ -46,6 +46,31 @@ export default async function handler(req, res) {
       console.error('Telegram webhook error:', error);
       res.writeHead(error.status || 500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(JSON.stringify({ ok: false, error: 'Telegram update could not be processed.' }));
+    }
+  }
+
+  if (url.pathname === '/api/cron/daily-checkin') {
+    if (req.method !== 'GET') {
+      res.writeHead(405, { allow: 'GET', 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: 'Method Not Allowed' }));
+    }
+    const secret = process.env.CRON_SECRET;
+    if (!secret) {
+      res.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: 'CRON_SECRET is required.' }));
+    }
+    if (req.headers.authorization !== `Bearer ${secret}`) {
+      res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+    }
+    try {
+      const result = await runDailyPromptScheduler();
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(JSON.stringify({ ok: true, ...result }));
+    } catch (error) {
+      console.error('Daily plan cron failed:', error);
+      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(JSON.stringify({ ok: false, error: 'Daily plan check-in failed.' }));
     }
   }
 

@@ -3,7 +3,7 @@ tg?.ready?.(); tg?.expand?.();
 const demo = new URLSearchParams(location.search).get('demo') === '1';
 const initData = tg?.initData || '';
 const $ = id => document.getElementById(id);
-const state = { profile: {}, tasks: [], inbox: [], schedule: [], insights: {}, checkin: null, suggestions: [], lastSuggestions: [], filter: 'open', view: 'plan', selectedDay: null, expanded: new Set(), editingId: null, postponeId: null, pendingTriageId: null, reviewId: null, pinMode: 'set', privacyUnlocked: false, helpTaskId: null };
+const state = { profile: {}, tasks: [], inbox: [], schedule: [], insights: {}, finance: null, checkin: null, suggestions: [], lastSuggestions: [], filter: 'open', view: 'plan', selectedDay: null, expanded: new Set(), editingId: null, postponeId: null, pendingTriageId: null, reviewId: null, pinMode: 'set', privacyUnlocked: false, helpTaskId: null };
 let toastTimer;
 const PIN_KEY = 'ikredo-local-pin-v1';
 
@@ -36,14 +36,15 @@ async function api(path, options = {}) {
 async function reload() {
   $('syncLabel').textContent = 'Синхронизация…'; $('connectionStatus').textContent = 'Обновляю данные…';
   try {
-    Object.assign(state, await api('/api/bootstrap'));
+    const [bootstrap, finance] = await Promise.all([api('/api/bootstrap'), api(`/api/finance?period=${encodeURIComponent($('financePeriod').value || 'month')}`)]);
+    Object.assign(state, bootstrap, { finance });
     if (!state.selectedDay || !state.schedule.some(day => day.day_key === state.selectedDay)) state.selectedDay = state.schedule[0]?.day_key;
     $('syncLabel').textContent = state.mode === 'supabase' ? 'Supabase' : 'Локально';
     $('connectionStatus').textContent = state.mode === 'supabase' ? 'Данные в Supabase' : 'Локальные данные сохранены на этом компьютере';
     renderAll();
   } catch (error) { $('syncLabel').textContent = 'Нет связи'; $('connectionStatus').textContent = error.message || 'Не удалось подключиться к IKredo.'; showToast(error.message || 'Не удалось подключиться к IKredo.'); }
 }
-function renderAll() { renderCheckin(); renderPlanner(); renderTasks(); renderInsights(); renderInbox(); renderPrivacy(); fillSettings(); $('navTaskCount').textContent = state.tasks.filter(x => x.status === 'open').length; $('navInboxCount').textContent = state.inbox.length; }
+function renderAll() { renderTasks(); renderInsights(); renderInbox(); renderFinance(); renderPrivacy(); fillSettings(); $('navTaskCount').textContent = state.tasks.filter(x => x.status === 'open').length; $('navInboxCount').textContent = state.inbox.length; }
 
 function renderCheckin() {
   const level = Number(state.checkin?.energy || state.profile.energy_level || 3);
@@ -107,6 +108,35 @@ function renderInsights() {
   $('statsGrid').innerHTML = `<div class="stat"><strong>${stats.completed_count || 0}</strong><span>готово</span></div><div class="stat"><strong>${stats.postponed_count || 0}</strong><span>переносов</span></div><div class="stat"><strong>${stats.estimate_accuracy == null ? '—' : `${stats.estimate_accuracy}%`}</strong><span>факт / оценка</span></div><div class="stat"><strong>${stats.average_energy || '—'}</strong><span>энергия</span></div>`;
   const moved = stats.moved_often?.[0]; const accuracy = stats.estimate_accuracy;
   $('insightNote').textContent = moved ? `Чаще переносится «${moved.title}». Попробуй разделить её на короткие шаги и пересмотреть оценку.` : accuracy ? `Твои оценки в среднем составили ${accuracy}% фактического времени. IKredo использует эту разницу для следующих планов.` : 'Собираю данные, чтобы замечать повторяющиеся сложности и точнее планировать.';
+}
+function formatMoney(value, currency = state.finance?.currency || 'BYN') { try { return new Intl.NumberFormat('ru-RU', { style: 'currency', currency, maximumFractionDigits: 2 }).format(Number(value) || 0); } catch { return `${Number(value || 0).toFixed(2)} ${currency}`; } }
+function renderFinance() {
+  const data = state.finance || { currency: state.profile.financial_currency || 'BYN', income: 0, expenses: 0, expensesByCategory: {}, transactions: [], budgets: [], goals: [] };
+  $('financeCurrency').value = data.currency || 'BYN';
+  $('financeSummary').innerHTML = `<article class="finance-total income"><span>Доходы</span><strong>${formatMoney(data.income, data.currency)}</strong></article><article class="finance-total expense"><span>Расходы</span><strong>${formatMoney(data.expenses, data.currency)}</strong></article><article class="finance-total balance"><span>Баланс периода</span><strong>${formatMoney(data.income - data.expenses, data.currency)}</strong></article>`;
+  const categories = Object.entries(data.expensesByCategory || {}).sort((a,b) => b[1]-a[1]);
+  $('financeCategories').innerHTML = categories.length ? categories.map(([name, amount]) => `<div class="finance-category"><div><span>${safe(name)}</span><strong>${formatMoney(amount, data.currency)}</strong></div><i><b style="width:${Math.max(3, Math.round(amount / Math.max(...categories.map(([, value]) => value)) * 100))}%"></b></i></div>`).join('') : '<p class="finance-empty">Расходы за этот период пока не записаны.</p>';
+  const rows = data.selected || [];
+  $('financeTransactions').innerHTML = rows.length ? rows.slice(0, 30).map(row => `<article class="finance-transaction"><span class="finance-sign ${row.type}">${row.type === 'income' ? '+' : '−'}</span><div class="finance-tx-copy"><strong>${safe(row.merchant || row.description || row.category || 'Операция')}</strong><small>${safe(row.category || 'Другое')} · ${safe(new Date(row.occurred_at).toLocaleDateString('ru-RU'))}</small></div><b class="${row.type}">${row.type === 'income' ? '+' : '−'}${formatMoney(row.amount, row.currency)}</b></article>`).join('') : '<p class="finance-empty">Добавь первую операцию или напиши боту в Telegram, например: «купил продукты за 28 BYN».</p>';
+  const budgets = data.budgets || [];
+  $('financeBudgets').innerHTML = budgets.length ? budgets.filter(item => item.active !== false).map(budget => { const spent = (data.transactions || []).filter(row => row.type === 'expense' && row.category === budget.category && row.currency === budget.currency && new Date(row.occurred_at).getMonth() === new Date().getMonth()).reduce((sum,row) => sum + Number(row.amount || 0), 0); const pct = Math.min(100, Math.round(spent / Number(budget.amount) * 100)); return `<div class="finance-list-row"><div><strong>${safe(budget.category)}</strong><small>${formatMoney(spent,budget.currency)} из ${formatMoney(budget.amount,budget.currency)}</small></div><span>${pct}%</span><i><b style="width:${pct}%"></b></i></div>`; }).join('') || '<p class="finance-empty">Лимитов пока нет.</p>' : '<p class="finance-empty">Лимитов пока нет.</p>';
+  $('financeGoals').innerHTML = data.goals?.length ? data.goals.filter(goal => goal.status !== 'completed').map(goal => { const pct = Math.min(100, Math.round(Number(goal.current_amount || 0) / Number(goal.target_amount || 1) * 100)); return `<div class="finance-list-row"><div><strong>${safe(goal.name)}</strong><small>${formatMoney(goal.current_amount,goal.currency)} из ${formatMoney(goal.target_amount,goal.currency)}</small></div><span>${pct}%</span><i><b style="width:${pct}%"></b></i></div>`; }).join('') || '<p class="finance-empty">Целей пока нет.</p>' : '<p class="finance-empty">Целей пока нет.</p>';
+}
+async function saveFinanceTransaction(event) {
+  event.preventDefault(); const form = event.currentTarget; const data = Object.fromEntries(new FormData(form));
+  data.amount = Number(data.amount); data.currency = $('financeCurrency').value; data.occurred_at = data.occurred_at ? `${data.occurred_at}T12:00:00` : new Date().toISOString();
+  try { await api('/api/finance/transactions', { method: 'POST', body: JSON.stringify(data) }); form.reset(); form.elements.namedItem('occurred_at').value = dateKey(new Date()); await reload(); showToast('Операция сохранена'); }
+  catch (error) { showToast(error.message); }
+}
+async function saveFinanceBudget(event) {
+  event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget)); data.amount = Number(data.amount); data.currency = $('financeCurrency').value;
+  try { await api('/api/finance/budgets', { method: 'POST', body: JSON.stringify(data) }); event.currentTarget.reset(); await reload(); showToast('Месячный лимит сохранён'); }
+  catch (error) { showToast(error.message); }
+}
+async function saveFinanceGoal(event) {
+  event.preventDefault(); const data = Object.fromEntries(new FormData(event.currentTarget)); data.target_amount = Number(data.target_amount); data.currency = $('financeCurrency').value;
+  try { await api('/api/finance/goals', { method: 'POST', body: JSON.stringify(data) }); event.currentTarget.reset(); await reload(); showToast('Цель накоплений добавлена'); }
+  catch (error) { showToast(error.message); }
 }
 function renderInbox() {
   $('navInboxCount').textContent = state.inbox.length;
@@ -345,7 +375,7 @@ async function submitPin(event) {
     const saved = getPinData(); const hash = await derivePin(pin, new Uint8Array(saved.salt));
     if (hash !== saved.hash) return showToast('Неверный PIN.'); state.privacyUnlocked = true;
   }
-  $('pinDialog').close(); renderPrivacy(); renderTasks(); renderPlanner(); showToast('Приватная зона разблокирована на этой странице');
+  $('pinDialog').close(); renderPrivacy(); renderTasks(); showToast('Приватная зона разблокирована на этой странице');
 }
 
 async function downloadBackup() {
@@ -376,19 +406,17 @@ $('suggestionBox').addEventListener('click', async event => {
   const step = state.lastSuggestions.find(item => item.id === task.id)?.suggested_step;
   await startFocus(task, step || null);
 });
-$('autoPlanButton').addEventListener('click', runAutoPlan);
-$('weekStrip').addEventListener('click', event => { const day = event.target.closest('[data-day]'); if (!day) return; state.selectedDay = day.dataset.day; renderPlanner(); });
-$('windowList').addEventListener('click', event => { const button = event.target.closest('[data-window-start]'); if (button) openTaskDialog(null, button.dataset.windowStart); });
-document.querySelectorAll('.quick-buttons button').forEach(button => button.addEventListener('click', () => requestSuggestions(Number(button.dataset.minutes))));
 document.querySelectorAll('.filter').forEach(button => button.addEventListener('click', () => { state.filter = button.dataset.filter; document.querySelectorAll('.filter').forEach(el => el.classList.toggle('active', el === button)); renderTasks(); }));
 $('focusStart').addEventListener('click', async () => { const task = state.tasks.find(item => item.id === $('focusStart').dataset.taskId); const step = task?.steps?.find(item => item.id === $('focusStart').dataset.stepId); if (task) await startFocus(task, step || null); });
 $('inboxForm').addEventListener('submit', saveInbox); $('inboxList').addEventListener('click', inboxAction); $('triageForm').addEventListener('submit', convertInbox);
 $('searchForm').addEventListener('submit', event => { event.preventDefault(); clearTimeout(searchTimer); searchArchive($('searchInput').value); });
 $('searchInput').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => searchArchive($('searchInput').value), 400); });
 $('settingsForm').addEventListener('submit', saveSettings);
-document.querySelectorAll('#energyPicks button').forEach(button => button.addEventListener('click', () => { document.querySelectorAll('#energyPicks button').forEach(el => el.classList.toggle('active', el === button)); saveEnergy(); }));
-$('moodInput').addEventListener('input', () => { $('moodLabel').textContent = ['Тяжело', 'Пониженное', 'Нормально', 'Хорошо', 'Отлично'][$('moodInput').value - 1]; }); $('moodInput').addEventListener('change', saveEnergy);
 $('reviewMorning').addEventListener('click', () => showReview('morning')); $('reviewEvening').addEventListener('click', () => showReview('evening')); $('reviewForm').addEventListener('submit', saveReview);
+$('financeTransactionForm').addEventListener('submit', saveFinanceTransaction); $('financeBudgetForm').addEventListener('submit', saveFinanceBudget); $('financeGoalForm').addEventListener('submit', saveFinanceGoal);
+$('financePeriod').addEventListener('change', reload);
+$('financeCurrency').addEventListener('change', async () => { try { const saved = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ financial_currency: $('financeCurrency').value }) }); state.profile = saved.profile; await reload(); } catch (error) { showToast(error.message); } });
+$('financeTransactionForm').elements.namedItem('occurred_at').value = dateKey(new Date());
 $('pinSetupButton').addEventListener('click', beginPinFlow); $('pinForm').addEventListener('submit', submitPin);
 $('exportButton').addEventListener('click', downloadBackup); $('deleteAccountButton').addEventListener('click', deleteAccount);
 $('postponeForm').addEventListener('submit', submitPostpone);

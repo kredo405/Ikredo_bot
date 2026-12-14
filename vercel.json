@@ -6,5 +6,8 @@
     "api/**/*.js": {
       "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    { "path": "/api/cron/daily-checkin", "schedule": "30 5 * * *" }
+  ]
 }

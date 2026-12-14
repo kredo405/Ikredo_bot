@@ -91,7 +91,7 @@ function taskCard(task) {
   return `<article class="task-card ${overdue ? 'overdue' : ''} ${task.risk_level === 'high' ? 'risk-high' : ''} ${isDone ? 'completed' : ''}" data-id="${safe(task.id)}">
     <div class="task-head"><button class="check-button" data-action="complete" aria-label="${isDone ? 'Вернуть' : 'Завершить'}">${isDone ? '✓' : ''}</button><div class="task-main"><div class="task-title">${visibleTaskTitle(task)}</div><div class="task-meta">${schedule}${deadline}<span class="meta-chip">◴ ${task.estimated_minutes || 25} мин</span>${task.priority === 'high' ? '<span class="meta-chip">⚑ Приоритет</span>' : ''}${task.project ? `<span class="meta-chip">▱ ${safe(task.project)}</span>` : ''}${task.context ? `<span class="meta-chip">⌖ ${safe(task.context)}</span>` : ''}${riskText ? `<span class="meta-chip risk-chip ${task.risk_level}">${riskText} ${task.risk_score}%</span>` : ''}${blocked ? '<span class="meta-chip risk-chip high">Ждёт зависимости</span>' : ''}${task.recurrence_text ? `<span class="meta-chip">↻ ${safe(task.recurrence_text)}</span>` : ''}${timer}</div></div><button class="task-menu" data-action="toggle-details" aria-label="Подробнее">${state.expanded.has(task.id) ? '⌃' : '···'}</button></div>
     ${!isDone ? `<div class="task-actions"><button class="task-action highlight" data-action="start">▶ Фокус</button>${!privateLocked ? '<button class="task-action" data-action="stuck">Застрял</button>' : ''}<button class="task-action" data-action="postpone">Перенести</button><button class="task-action" data-action="edit">Изменить</button>${task.is_private ? '' : '<button class="task-action" data-action="breakdown">Шаги ИИ</button>'}<button class="task-action danger" data-action="delete">Удалить</button></div>` : ''}
-    ${state.expanded.has(task.id) ? `<div class="task-details">${privateLocked ? '<div class="private-cover">🔒 Детали скрыты. Разблокируй локальную приватную зону в настройках.</div>' : `<div class="task-tip"><strong>✦ Первый шаг</strong><br>${safe(task.ai_tip || 'Выбери минимальное действие и начни с него.')}</div>${task.notes ? `<div class="detail-section"><div class="detail-title">Контекст</div><div class="private-cover">${safe(task.notes)}</div></div>` : ''}${steps ? `<div class="detail-section"><div class="detail-title">План по шагам</div>${steps}</div>` : ''}${criteria ? `<div class="detail-section"><div class="detail-title">Готово, когда</div><ul class="criteria">${criteria}</ul></div>` : ''}${dependencyNames.length ? `<div class="detail-section"><div class="detail-title">Сначала нужно</div><div class="private-cover">${dependencyNames.map(safe).join(' · ')}</div></div>` : ''}${task.solution_notes ? `<div class="detail-section"><div class="detail-title">Решение / итог</div><div class="private-cover">${safe(task.solution_notes)}</div></div>` : ''}`}</div>` : ''}
+    ${state.expanded.has(task.id) ? `<div class="task-details">${privateLocked ? '<div class="private-cover">🔒 Детали скрыты. Разблокируй локальную приватную зону в настройках.</div>' : `${task.ai_tip ? `<div class="task-tip"><strong>✦ ${task.steps?.length ? 'Первый шаг' : 'Короткая подсказка'}</strong><br>${safe(task.ai_tip)}</div>` : ''}${task.notes ? `<div class="detail-section"><div class="detail-title">Контекст</div><div class="private-cover">${safe(task.notes)}</div></div>` : ''}${steps ? `<div class="detail-section"><div class="detail-title">План по шагам</div>${steps}</div>` : ''}${criteria ? `<div class="detail-section"><div class="detail-title">Готово, когда</div><ul class="criteria">${criteria}</ul></div>` : ''}${dependencyNames.length ? `<div class="detail-section"><div class="detail-title">Сначала нужно</div><div class="private-cover">${dependencyNames.map(safe).join(' · ')}</div></div>` : ''}${task.solution_notes ? `<div class="detail-section"><div class="detail-title">Решение / итог</div><div class="private-cover">${safe(task.solution_notes)}</div></div>` : ''}`}</div>` : ''}
   </article>`;
 }
 function renderTasks() {
@@ -151,7 +151,7 @@ function openTaskDialog(task = null, scheduled = '') {
   $('recurrenceInput').value = task?.recurrence_text || '';
   $('privateInput').checked = Boolean(task?.is_private);
   fillDependencyOptions(task?.dependency_ids || []);
-  $('aiPreview').innerHTML = task ? '<span class="ai-icon">✦</span><span>После сохранения пересчитаю риски и обновлю план.</span>' : '<span class="ai-icon">✦</span><span>Составлю шаги, критерии готовности и оценку длительности.</span>';
+  $('aiPreview').innerHTML = task ? '<span class="ai-icon">✦</span><span>После сохранения пересчитаю риски и обновлю план.</span>' : '<span class="ai-icon">✦</span><span>Проверю, нужно ли разбить дело на этапы. Простые поручения останутся одним пунктом.</span>';
   $('taskDialog').showModal(); setTimeout(() => $('titleInput').focus(), 40);
 }
 function taskPayload(form) {
@@ -159,15 +159,17 @@ function taskPayload(form) {
   return { title: data.get('title'), notes: data.get('notes'), scheduled_at: scheduled ? inputDateToUtc(scheduled) : '', deadline_at: deadline ? inputDateToUtc(deadline) : '', estimated_minutes: Number(data.get('estimated_minutes')) || state.profile.preferred_focus_minutes || 25, priority: data.get('priority'), energy_required: Number(data.get('energy_required')) || 3, project: data.get('project'), context: data.get('context'), recurrence_text: data.get('recurrence_text'), dependency_ids: [...$('dependencyInput').selectedOptions].map(option => option.value), is_private: $('privateInput').checked };
 }
 async function submitTask(event) {
-  event.preventDefault(); const button = $('saveButton'); button.disabled = true; button.textContent = state.editingId ? 'Сохраняю…' : 'Составляю план…';
+  event.preventDefault(); const button = $('saveButton'); button.disabled = true; button.textContent = state.editingId ? 'Сохраняю…' : 'Добавляю…';
   try {
     const payload = taskPayload(event.currentTarget);
-    if (payload.is_private && !localStorage.getItem(PIN_KEY)) { showToast('Сначала настрой PIN в разделе «Настройки».'); button.disabled = false; button.textContent = 'Добавить и разложить →'; return; }
-    if (state.editingId) await api(`/api/tasks/${encodeURIComponent(state.editingId)}`, { method: 'PATCH', body: JSON.stringify(payload) });
-    else await api('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
-    $('taskDialog').close(); state.expanded.clear(); await reload(); showToast(state.editingId ? 'Изменения сохранены' : 'Задача добавлена, шаги готовы');
+    if (payload.is_private && !localStorage.getItem(PIN_KEY)) { showToast('Сначала настрой PIN в разделе «Настройки».'); button.disabled = false; button.innerHTML = 'Сохранить задачу <span>→</span>'; return; }
+    const saved = state.editingId
+      ? await api(`/api/tasks/${encodeURIComponent(state.editingId)}`, { method: 'PATCH', body: JSON.stringify(payload) })
+      : await api('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
+    $('taskDialog').close(); state.expanded.clear(); await reload();
+    showToast(state.editingId ? 'Изменения сохранены' : saved.task?.steps?.length ? 'Задача добавлена и разбита на шаги' : 'Задача добавлена одним пунктом');
   } catch (error) { showToast(error.message); }
-  finally { button.disabled = false; button.innerHTML = 'Добавить и разложить <span>→</span>'; }
+  finally { button.disabled = false; button.innerHTML = 'Сохранить задачу <span>→</span>'; }
 }
 async function toggleComplete(task) {
   if (task.status === 'done') {

@@ -41,7 +41,8 @@ function validateInitData(raw) {
   const now = Date.now() / 1000;
   if (!suppliedHash || !Number.isFinite(authDate) || now - authDate > 86_400 || authDate - now > 60) return null;
   const checkString = [...params.entries()].filter(([key]) => key !== 'hash').sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, value]) => `${key}=${value}`).join('\n');
-  const secretKey = createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
+  // Telegram's Mini App algorithm is HMAC_SHA256(bot_token, "WebAppData").
+  const secretKey = createHmac('sha256', BOT_TOKEN).update('WebAppData').digest();
   const actualHash = createHmac('sha256', secretKey).update(checkString).digest();
   let expectedHash;
   try { expectedHash = Buffer.from(suppliedHash, 'hex'); } catch { return null; }

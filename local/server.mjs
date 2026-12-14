@@ -43,8 +43,8 @@ function validateInitData(raw) {
   if (!suppliedHash || !Number.isFinite(authDate)) return { error: 'malformed_init_data' };
   if (now - authDate > 86_400 || authDate - now > 60) return { error: 'expired_init_data' };
   const checkString = [...params.entries()].filter(([key]) => key !== 'hash').sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, value]) => `${key}=${value}`).join('\n');
-  // Telegram's Mini App algorithm is HMAC_SHA256(bot_token, "WebAppData").
-  const secretKey = createHmac('sha256', BOT_TOKEN).update('WebAppData').digest();
+  // Node's createHmac takes (key, message): Telegram requires key="WebAppData", message=bot token.
+  const secretKey = createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
   const actualHash = createHmac('sha256', secretKey).update(checkString).digest();
   let expectedHash;
   try { expectedHash = Buffer.from(suppliedHash, 'hex'); } catch { return { error: 'invalid_signature' }; }

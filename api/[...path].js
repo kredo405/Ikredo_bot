@@ -56,6 +56,11 @@ export default async function handler(req, res) {
   }
 
   const user = identify(req, url);
+  if (user?.auth_error) {
+    const body = JSON.stringify({ error: user.error_message });
+    res.writeHead(user.auth_error === 'bot_token_missing' ? 503 : 401, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end(body);
+  }
   if (user?.access_denied) {
     const body = JSON.stringify({ error: 'Доступ к IKredo не включён для этого Telegram ID. Узнай свой ID командой /myid и попроси владельца добавить его в TELEGRAM_ALLOWED_USER_IDS.' });
     res.writeHead(403, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });

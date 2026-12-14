@@ -34,35 +34,47 @@ async function requestJson(req) {
 }
 
 function validateInitData(raw) {
-  if (!raw || !BOT_TOKEN) return null;
+  if (!raw) return { error: 'missing_init_data' };
+  if (!BOT_TOKEN) return { error: 'bot_token_missing' };
   const params = new URLSearchParams(raw);
   const suppliedHash = params.get('hash');
   const authDate = Number(params.get('auth_date'));
   const now = Date.now() / 1000;
-  if (!suppliedHash || !Number.isFinite(authDate) || now - authDate > 86_400 || authDate - now > 60) return null;
+  if (!suppliedHash || !Number.isFinite(authDate)) return { error: 'malformed_init_data' };
+  if (now - authDate > 86_400 || authDate - now > 60) return { error: 'expired_init_data' };
   const checkString = [...params.entries()].filter(([key]) => key !== 'hash').sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, value]) => `${key}=${value}`).join('\n');
   // Telegram's Mini App algorithm is HMAC_SHA256(bot_token, "WebAppData").
   const secretKey = createHmac('sha256', BOT_TOKEN).update('WebAppData').digest();
   const actualHash = createHmac('sha256', secretKey).update(checkString).digest();
   let expectedHash;
-  try { expectedHash = Buffer.from(suppliedHash, 'hex'); } catch { return null; }
-  if (actualHash.length !== expectedHash.length || !timingSafeEqual(actualHash, expectedHash)) return null;
+  try { expectedHash = Buffer.from(suppliedHash, 'hex'); } catch { return { error: 'invalid_signature' }; }
+  if (actualHash.length !== expectedHash.length || !timingSafeEqual(actualHash, expectedHash)) return { error: 'invalid_signature' };
   try {
     const user = JSON.parse(params.get('user') || '{}');
-    if (!/^\d+$/.test(String(user.id || ''))) return null;
-    const identity = { id: String(user.id), first_name: user.first_name || '', username: user.username || null };
-    return ALLOWED_TELEGRAM_IDS.size && !ALLOWED_TELEGRAM_IDS.has(identity.id) ? { ...identity, access_denied: true } : identity;
-  } catch { return null; }
+    if (!/^\d+$/.test(String(user.id || ''))) return { error: 'invalid_user_data' };
+    return { identity: { id: String(user.id), first_name: user.first_name || '', username: user.username || null } };
+  } catch { return { error: 'invalid_user_data' }; }
 }
 
 export function identify(req, url) {
-  const identity = validateInitData(req.headers['x-telegram-init-data'] || '');
-  if (identity) return identity;
+  const validation = validateInitData(req.headers['x-telegram-init-data'] || '');
+  if (validation.identity) {
+    const identity = validation.identity;
+    return ALLOWED_TELEGRAM_IDS.size && !ALLOWED_TELEGRAM_IDS.has(identity.id) ? { ...identity, access_denied: true } : identity;
+  }
   const host = req.headers.host || '';
   if (process.env.NODE_ENV !== 'production' && (host.startsWith('localhost:') || host.startsWith('127.0.0.1:')) && url.searchParams.get('demo') === '1') {
     return { id: process.env.LOCAL_TELEGRAM_ID || '123456789', first_name: 'Кредо', username: 'local_demo' };
   }
-  return null;
+  const messages = {
+    missing_init_data: 'Telegram не передал данные авторизации Mini App. Закрой его и открой заново кнопкой в личном чате с ботом.',
+    expired_init_data: 'Данные авторизации Telegram устарели. Закрой Mini App и снова открой его из бота.',
+    invalid_signature: 'Подпись Telegram не совпала. Проверь, что BOT_TOKEN в Vercel относится к тому же боту, из которого открыта Mini App.',
+    bot_token_missing: 'На сервере не настроен BOT_TOKEN.',
+    malformed_init_data: 'Telegram передал неполные данные авторизации. Закрой Mini App и запусти её снова из бота.',
+    invalid_user_data: 'В данных авторизации Telegram не найден корректный ID пользователя.',
+  };
+  return { auth_error: validation.error || 'invalid_user_data', error_message: messages[validation.error] || messages.invalid_user_data };
 }
 
 function sanitizeTaskInput(input, profile, existing = {}) {
@@ -856,6 +868,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/health' && req.method === 'GET') return sendJson(res, 200, { ok: true, mode: isSupabase ? 'supabase' : 'local', ai: AI_CONFIGURED ? 'configured' : 'fallback', bot: BOT_TOKEN ? 'configured' : 'off' });
   if (url.pathname.startsWith('/api/')) {
     const user = identify(req, url);
+    if (user?.auth_error) return sendJson(res, user.auth_error === 'bot_token_missing' ? 503 : 401, { error: user.error_message });
     if (user?.access_denied) return sendJson(res, 403, { error: 'Доступ к IKredo не включён для этого Telegram ID. Узнай свой ID командой /myid и попроси владельца добавить его в TELEGRAM_ALLOWED_USER_IDS.' });
     if (!user) return sendJson(res, 401, { error: 'Открой IKredo из Telegram или локальное демо по адресу с ?demo=1.' });
     try { return await apiHandler(req, res, url, user); }

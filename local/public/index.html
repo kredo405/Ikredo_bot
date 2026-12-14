@@ -20,7 +20,7 @@
       <section class="greeting">
         <p class="eyebrow" id="todayLabel">ТВОЙ ДЕНЬ, ПОД КОНТРОЛЕМ</p>
         <h1 id="greetingTitle">Привет, Кредо<span class="wave">✳</span></h1>
-        <p class="subtitle">Сначала главное. Остальное разложим по шагам.</p>
+        <p class="subtitle">Сначала главное. Большие дела разложим по шагам.</p>
       </section>
 
       <nav class="tabs" aria-label="Разделы IKredo">
@@ -112,8 +112,8 @@
     <div class="field-row"><label class="field grow">Контекст / место<input id="contextInput" name="context" maxlength="80" placeholder="Дома, за компьютером…"></label><label class="field grow">Повтор<input id="recurrenceInput" name="recurrence_text" maxlength="160" placeholder="Каждый будний день утром"></label></div>
     <label class="field-label" for="dependencyInput">Сначала выполнить <span class="optional">зависимости</span></label><select id="dependencyInput" name="dependency_ids" multiple size="3" class="dependency-select"></select>
     <label class="toggle-row private-toggle"><span><strong>Приватная задача</strong><small>Скрыть текст под локальным PIN; напоминание будет нейтральным</small></span><input id="privateInput" name="is_private" type="checkbox"></label>
-    <div class="ai-preview" id="aiPreview"><span class="ai-icon">✦</span><span>После сохранения составлю шаги, критерии готовности и оценку.</span></div>
-    <div class="dialog-actions"><button type="button" class="secondary-button" data-close="taskDialog">Отмена</button><button class="primary-button" id="saveButton">Добавить и разложить <span>→</span></button></div>
+    <div class="ai-preview" id="aiPreview"><span class="ai-icon">✦</span><span>ИИ определит, нужно ли разбить дело на этапы. Простые поручения останутся одним пунктом.</span></div>
+    <div class="dialog-actions"><button type="button" class="secondary-button" data-close="taskDialog">Отмена</button><button class="primary-button" id="saveButton">Сохранить задачу <span>→</span></button></div>
   </form></dialog>
 
   <dialog id="postponeDialog"><form id="postponeForm"><div class="dialog-head"><div><p class="eyebrow">ПЕРЕНОС БЕЗ ВИНЫ</p><h2>Когда вернёмся?</h2></div><button type="button" class="icon-button close-button" data-close="postponeDialog">×</button></div><label class="field-label">Новое время<input id="postponeTime" type="datetime-local" required></label><label class="field-label">Почему переносишь?</label><select id="postponeReason"><option>Появилось срочное дело</option><option>Оценил длительность слишком оптимистично</option><option>Не хватает энергии</option><option>Жду информацию или ответ</option><option>Неясен следующий шаг</option><option>Другое</option></select><label class="field-label">Что изменить в плане?<textarea id="postponeNote" rows="2" placeholder="Например: разбить на два подхода"></textarea></label><div class="dialog-actions"><button type="button" class="secondary-button" data-close="postponeDialog">Оставить как есть</button><button class="primary-button">Перенести и сохранить причину</button></div></form></dialog>

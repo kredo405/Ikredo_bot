@@ -49,8 +49,8 @@ function validateInitData(raw) {
   try {
     const user = JSON.parse(params.get('user') || '{}');
     if (!/^\d+$/.test(String(user.id || ''))) return null;
-    if (ALLOWED_TELEGRAM_IDS.size && !ALLOWED_TELEGRAM_IDS.has(String(user.id))) return null;
-    return { id: String(user.id), first_name: user.first_name || '', username: user.username || null };
+    const identity = { id: String(user.id), first_name: user.first_name || '', username: user.username || null };
+    return ALLOWED_TELEGRAM_IDS.size && !ALLOWED_TELEGRAM_IDS.has(identity.id) ? { ...identity, access_denied: true } : identity;
   } catch { return null; }
 }
 
@@ -855,6 +855,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/health' && req.method === 'GET') return sendJson(res, 200, { ok: true, mode: isSupabase ? 'supabase' : 'local', ai: AI_CONFIGURED ? 'configured' : 'fallback', bot: BOT_TOKEN ? 'configured' : 'off' });
   if (url.pathname.startsWith('/api/')) {
     const user = identify(req, url);
+    if (user?.access_denied) return sendJson(res, 403, { error: 'Доступ к IKredo не включён для этого Telegram ID. Узнай свой ID командой /myid и попроси владельца добавить его в TELEGRAM_ALLOWED_USER_IDS.' });
     if (!user) return sendJson(res, 401, { error: 'Открой IKredo из Telegram или локальное демо по адресу с ?demo=1.' });
     try { return await apiHandler(req, res, url, user); }
     catch (error) { console.error('API error:', error); return sendJson(res, error.status || 400, { error: error.message || 'Не удалось выполнить запрос.' }); }

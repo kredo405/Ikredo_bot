@@ -794,7 +794,7 @@ export async function apiHandler(req, res, url, user) {
     if (!task) return sendJson(res, 404, { error: 'Задача не найдена.' });
     const action = taskRoute[2];
     if (req.method === 'POST' && action === 'breakdown') {
-      const plan = await planTask({ title: task.title, notes: task.notes, estimated_minutes: task.estimated_minutes, energy_level: task.energy_required, hint_style: profile.hint_style });
+      const plan = await planTask({ title: task.title, notes: task.notes, estimated_minutes: task.estimated_minutes, energy_level: task.energy_required, hint_style: profile.hint_style, forceBreakdown: true });
       const updated = await updateRow('tasks', id, task.id, { steps: plan.steps, success_criteria: plan.success_criteria, ai_tip: plan.first_step, estimated_minutes: plan.estimate_minutes });
       await addEvent(id, task.id, 'breakdown_generated', { ai_generated: plan.ai_generated });
       return sendJson(res, 200, { task: updated, ai: plan.ai_generated ? 'configured' : 'local-fallback' });
